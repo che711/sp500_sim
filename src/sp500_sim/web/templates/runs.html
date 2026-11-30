@@ -22,7 +22,7 @@
       </thead>
       <tbody>
         {% for r in runs %}
-        <tr>
+        <tr data-href="/runs/{{ r.id }}">
           <td>{% if r.status == "done" %}<input type="checkbox" name="ids" value="{{ r.id }}"
                                                aria-label="Сравнить прогон {{ r.id }}">{% endif %}</td>
           <td><a href="/runs/{{ r.id }}"><strong>№{{ r.id }}</strong></a></td>
@@ -41,6 +41,12 @@
     <a class="btn btn-primary" href="/">Новый прогон</a>
   </div>
 </form>
+<script>
+  document.querySelectorAll("tr[data-href]").forEach((row) =>
+    row.addEventListener("click", (event) => {
+      if (!event.target.closest("a, input, label, button")) location.href = row.dataset.href;
+    }));
+</script>
 {% if runs | selectattr("status", "equalto", "running") | list %}
 <script>setTimeout(() => location.reload(), 3000);</script>
 {% endif %}

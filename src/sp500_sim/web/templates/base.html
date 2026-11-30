@@ -8,15 +8,16 @@
 <script>{{ head_js | safe }}</script>
 <style>{{ theme_css | safe }}</style>
 </head>
-<body>
+<body class="with-topbar">
+{% macro icon(name) %}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">{% if name == "plus" %}<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>{% elif name == "list" %}<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>{% elif name == "compare" %}<path d="M7 4v16M17 4v16M3 8l4-4 4 4M13 16l4 4 4-4"/>{% elif name == "code" %}<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>{% endif %}</svg>{% endmacro %}
 <header class="topbar">
   <div class="topbar-inner">
     <a class="brand" href="/">{{ logo_svg | safe }}<span>sp500-sim</span></a>
     <nav class="nav">
-      <a href="/" class="{{ 'active' if active == 'new' }}">Новый прогон</a>
-      <a href="/runs" class="{{ 'active' if active == 'runs' }}">Прогоны</a>
-      <a href="/compare" class="{{ 'active' if active == 'compare' }}">Сравнение</a>
-      <a href="/api/docs">API</a>
+      <a href="/" class="{{ 'active' if active == 'new' }}">{{ icon("plus") }}Новый прогон</a>
+      <a href="/runs" class="{{ 'active' if active == 'runs' }}">{{ icon("list") }}Прогоны</a>
+      <a href="/compare" class="{{ 'active' if active == 'compare' }}">{{ icon("compare") }}Сравнение</a>
+      <a href="/api/docs">{{ icon("code") }}API</a>
     </nav>
     <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Сменить тему"></button>
   </div>

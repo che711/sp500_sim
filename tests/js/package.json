@@ -1,0 +1,7 @@
+{
+  "name": "sp500-sim-chart-tests",
+  "private": true,
+  "description": "Тесты скрипта графиков (charts.js). Запуск: npm install && node --test",
+  "scripts": { "test": "node --test" },
+  "devDependencies": { "jsdom": "^26.0.0" }
+}

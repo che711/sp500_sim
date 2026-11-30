@@ -29,6 +29,10 @@ jobs:
           pip install -r requirements.lock
           pip install -e . --no-deps
 
+      - name: Зависимости для тестов графиков
+        working-directory: tests/js
+        run: npm install --no-audit --no-fund
+
       - name: Линтер
         run: ruff check .
 

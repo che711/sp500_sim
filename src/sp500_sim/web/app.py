@@ -24,7 +24,7 @@ from ..errors import SimError
 from ..metrics import fmt_money, fmt_pct
 from ..report import HIGHER_IS_BETTER, PALETTES, build_body, build_html
 from ..storage import RunNotFinishedError, StorageError
-from ..theme import CSS, FAVICON, HEAD_JS, LOGO_SVG, TOGGLE_JS
+from ..theme import CHARTS_JS, CSS, FAVICON, HEAD_JS, LOGO_SVG, TOGGLE_JS
 from .forms import (
     MAX_STRATEGIES,
     FormValues,
@@ -125,6 +125,7 @@ def create_app(
         theme_css=CSS,
         head_js=HEAD_JS,
         toggle_js=TOGGLE_JS,
+        charts_js=CHARTS_JS,
         favicon=FAVICON,
         logo_svg=LOGO_SVG,
     )
