@@ -1,3 +1,4 @@
+import re
 import time
 
 import pytest
@@ -58,7 +59,7 @@ def test_valid_form_creates_run_and_report(web):
 
     report = web.get("/runs/1/report")
     assert report.status_code == 200
-    assert report.text.count("<svg") == 4
+    assert report.text.count('class="chart-light"') == 2
     assert "Тренд SMA-50" in report.text
 
 
@@ -285,7 +286,8 @@ def test_pages_share_layout_with_theme_toggle_and_active_menu(web):
     for url, label in pages.items():
         page = web.get(url).text
         assert 'id="theme-toggle"' in page
-        assert f'class="active">{label}</a>' in page, url
+        # внутри ссылки теперь значок, а потом название раздела
+        assert re.search(rf'class="active"><svg.*?</svg>{label}</a>', page), url
         assert page.count('class="active"') == 1, url
 
 
@@ -530,3 +532,36 @@ def test_api_accepts_my_portfolio(web_holdings, stocks):
     bad = {**config, "my_portfolio": {"positions": [{"ticker": "AAA", "qty": 0, "avg_price": 5}]}}
     response = web_holdings.post("/api/runs", json=bad)
     assert response.status_code == 422 and "количество" in response.json()["errors"][0]
+
+
+# ------------------------------------------------------------ оформление страниц
+
+
+def test_run_page_has_charts_script_and_menu(web):
+    web.post("/runs", data=FORM)
+    page = web.get("/runs/1").text
+    assert "SimCharts" in page and 'class="section-nav"' in page
+    assert page.count('<script type="application/json" class="chart-data">') == 1
+    assert 'data-chart="equity"' in page and 'data-chart="drawdown"' in page
+
+
+def test_form_has_segmented_controls_switch_and_submit_state(web):
+    page = web.get("/").text
+    assert 'class="seg"' in page and 'class="switch"' in page
+    assert 'id="submit"' in page and "loading" in page  # индикатор загрузки на отправке
+
+
+def test_runs_rows_are_clickable(web):
+    web.post("/runs", data=FORM)
+    assert 'data-href="/runs/1"' in web.get("/runs").text
+
+
+def test_running_page_shows_skeleton(web_manual):
+    client, _ = web_manual
+    client.post("/runs", data=FORM)
+    page = client.get("/runs/1").text
+    assert 'class="skeleton-row"' in page and "Идёт прогон" in page
+
+
+def test_pages_use_the_topbar_offset_class(web):
+    assert '<body class="with-topbar">' in web.get("/").text

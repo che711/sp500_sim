@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import html
 import io
+import json
 from typing import Any
 
 import numpy as np
@@ -17,7 +18,7 @@ from .colors import lighten, luminance
 from .config import REBALANCE_MODES
 from .engine import RunResult
 from .metrics import LABELS, fmt_money, fmt_pct, format_metrics, yearly_returns
-from .theme import CSS, FAVICON, HEAD_JS, TOGGLE_JS
+from .theme import CHARTS_JS, CSS, FAVICON, HEAD_JS, TOGGLE_JS
 
 # Цвета линий совпадают с цветами плиток стратегий (tile-0 ... tile-5 в theme.css)
 PALETTES = {
@@ -44,6 +45,19 @@ def _sign_class(value: float) -> str:
 
 
 # ---------------------------------------------------------------- графики
+
+
+def _thin(values: np.ndarray, limit: int = 700) -> np.ndarray:
+    """Индексы точек для запасной картинки: в каждом участке остаются самая низкая и самая
+    высокая, поэтому пики не теряются, а картинка получается в разы легче."""
+    n = len(values)
+    if n <= limit * 2:
+        return np.arange(n)
+    keep = {0, n - 1}
+    for chunk in np.array_split(np.arange(n), limit):
+        keep.add(int(chunk[np.argmin(values[chunk])]))
+        keep.add(int(chunk[np.argmax(values[chunk])]))
+    return np.array(sorted(keep))
 
 
 def _svg(fig: Figure) -> str:
@@ -84,11 +98,14 @@ def _chart(
         color = _line_color(colors[i], theme, palette[i % len(palette)])
         x = r.equity.index.to_numpy()
         if kind == "equity":
-            ax.plot(x, (r.equity / r.start_cash).to_numpy(), label=r.name, color=color, lw=1.8)
+            y = (r.equity / r.start_cash).to_numpy()
+            keep = _thin(y)
+            ax.plot(x[keep], y[keep], label=r.name, color=color, lw=1.8)
         else:
-            drawdown = ((r.equity / r.equity.cummax() - 1) * 100).to_numpy()
-            ax.plot(x, drawdown, label=r.name, color=color, lw=1.4)
-            ax.fill_between(x, drawdown, 0, color=color, alpha=0.1, linewidth=0)
+            y = ((r.equity / r.equity.cummax() - 1) * 100).to_numpy()
+            keep = _thin(y)
+            ax.plot(x[keep], y[keep], label=r.name, color=color, lw=1.4)
+            ax.fill_between(x[keep], y[keep], 0, color=color, alpha=0.1, linewidth=0)
 
     if kind == "equity" and cost is not None:
         # Пунктир: сколько вы вложили. Разрыв с линией портфеля справа - ваша прибыль или убыток
@@ -122,11 +139,58 @@ def _chart(
 def _chart_html(
     results: list[RunResult], kind: str, colors: list[str | None], cost: float | None = None
 ) -> str:
+    """Контейнер графика. Скрипт charts.js рисует в нём интерактивный график, а если он не
+    сработал, остаются готовые картинки (для светлой и тёмной темы)."""
     light = _svg(_chart(results, kind, "light", colors, cost))
     dark = _svg(_chart(results, kind, "dark", colors, cost))
     return (
-        f'<div class="chart"><div class="chart-light">{light}</div>'
-        f'<div class="chart-dark">{dark}</div></div>'
+        f'<div class="chart" data-chart="{kind}"><div class="chart-live"></div>'
+        f'<div class="chart-fallback"><div class="chart-light">{light}</div>'
+        f'<div class="chart-dark">{dark}</div></div></div>'
+    )
+
+
+def _chart_data(
+    results: list[RunResult], colors: list[str | None], summary: dict[str, float] | None
+) -> str:
+    """Данные для интерактивных графиков: даты числами (дни от 1970 года) и стоимость по линиям.
+    Просадку и доходность скрипт считает сам."""
+    epoch = pd.Timestamp("1970-01-01")
+    dates = [int(d) for d in (results[0].equity.index - epoch).days]
+    series = []
+    for i, r in enumerate(results):
+        series.append(
+            {
+                "name": r.name,
+                "light": _line_color(
+                    colors[i], "light", PALETTES["light"][i % len(PALETTES["light"])]
+                ),
+                "dark": _line_color(colors[i], "dark", PALETTES["dark"][i % len(PALETTES["dark"])]),
+                "values": [round(float(v), 2) for v in r.equity.to_numpy()],
+                "cost": round(summary["invested"], 2) if i == 0 and summary else None,
+            }
+        )
+    payload = json.dumps(
+        {"dates": dates, "series": series}, ensure_ascii=False, separators=(",", ":")
+    )
+    safe = payload.replace("<", "\\u003c")  # чтобы название стратегии не закрыло тег script
+    return f'<script type="application/json" class="chart-data">{safe}</script>'
+
+
+def _sparkline(equity: pd.Series, points: int = 48) -> str:
+    """Мини-график в плитке: общая форма кривой, без подписей."""
+    values = equity.to_numpy(dtype=float)
+    k = min(points, len(values))
+    if k < 2:
+        return ""
+    sample = values[np.linspace(0, len(values) - 1, k).round().astype(int)]
+    low, span = sample.min(), (sample.max() - sample.min()) or 1.0
+    coords = [(i / (k - 1) * 100, 28 - (v - low) / span * 26) for i, v in enumerate(sample)]
+    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+    area = "M0,30 L" + " L".join(f"{x:.1f},{y:.1f}" for x, y in coords) + " L100,30 Z"
+    return (
+        '<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">'
+        f'<path d="{area}"/><polyline points="{line}"/></svg>'
     )
 
 
@@ -270,7 +334,7 @@ def _kpis(
                 f"<div><small>Sharpe</small><b>{m['sharpe']:.2f}</b></div>"
             )
         cards.append(
-            f"<div {_tile_attrs(i, colors[i])}>"
+            f"<div {_tile_attrs(i, colors[i])}>{_sparkline(r.equity)}"
             f'<div class="kpi-name">{_esc(r.name)}</div>{sub}'
             f'<div class="kpi-value"><span class="kpi-num">{headline * 100:+.1f}</span>'
             f'<span class="kpi-unit">%</span></div>'
@@ -472,27 +536,35 @@ def build_body(results: list[RunResult], meta: dict[str, Any], config: dict[str,
     colors = _strategy_colors(config, meta, len(results))
     notes = _strategy_notes(config, meta, len(results))
     cost = summary["invested"] / results[0].start_cash if summary else None
-    return f"""{_kpis(results, colors, notes, summary)}
-
-<h2>Итоги</h2>
-{_metrics_table(results)}
-
-{_positions_table(config, meta, summary)}
-
-<h2>Капитал</h2>
-{_chart_html(results, "equity", colors, cost)}
-
-<h2>Просадка</h2>
-{_chart_html(results, "drawdown", colors)}
-
-<h2>Доходность по годам</h2>
-{_yearly_table(results)}
-
-<h2>Сделки</h2>
-{trades}
-
-<h2>Параметры прогона</h2>
-{_params_table(meta, config)}"""
+    positions = _positions_table(config, meta, summary)
+    sections = [
+        ("sec-overview", "Обзор", _kpis(results, colors, notes, summary)),
+        ("sec-totals", "Итоги", f"<h2>Итоги</h2>\n{_metrics_table(results)}"),
+    ]
+    if positions:
+        sections.append(("sec-positions", "Позиции", positions))
+    sections += [
+        (
+            "sec-equity",
+            "Капитал",
+            f"<h2>Капитал</h2>\n{_chart_html(results, 'equity', colors, cost)}",
+        ),
+        (
+            "sec-drawdown",
+            "Просадка",
+            f"<h2>Просадка</h2>\n{_chart_html(results, 'drawdown', colors)}",
+        ),
+        ("sec-years", "По годам", f"<h2>Доходность по годам</h2>\n{_yearly_table(results)}"),
+        ("sec-trades", "Сделки", f"<h2>Сделки</h2>\n{trades}"),
+        ("sec-params", "Параметры", f"<h2>Параметры прогона</h2>\n{_params_table(meta, config)}"),
+    ]
+    nav = "".join(f'<a href="#{sid}">{label}</a>' for sid, label, _ in sections)
+    blocks = "\n".join(f'<section id="{sid}">{body}</section>' for sid, _, body in sections)
+    return (
+        '<div class="report">'
+        f'<nav class="section-nav" aria-label="Разделы отчёта">{nav}</nav>\n'
+        f"{blocks}\n{_chart_data(results, colors, summary)}</div>"
+    )
 
 
 def build_html(
@@ -524,6 +596,7 @@ def build_html(
 {build_body(results, meta, config)}
 </div>
 <script>{TOGGLE_JS}</script>
+<script>{CHARTS_JS}</script>
 </body>
 </html>
 """

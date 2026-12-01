@@ -87,17 +87,23 @@
         <h3>Данные</h3>
         <div class="fields">
           {{ field("ticker", "Тикер", v.ticker, "его торгуют стратегии без своего портфеля", "text", wide=True) }}
-          <div class="wide chips">
-            <button type="button" class="chip" data-ticker="SPY">SPY</button>
-            <button type="button" class="chip" data-ticker="^GSPC">^GSPC</button>
+          <div class="seg-field wide">
+            <span class="field-label">Быстрый выбор</span>
+            <div class="seg" role="group" aria-label="Тикер">
+              <button type="button" data-ticker="SPY">SPY</button>
+              <button type="button" data-ticker="^GSPC">^GSPC</button>
+            </div>
           </div>
           {{ field("start", "Начало", v.start, "", "date") }}
           {{ field("end", "Конец", v.end, "пусто — до последнего дня", "date") }}
-          <div class="wide chips">
-            <button type="button" class="chip" data-start="2000-01-01">С 2000</button>
-            <button type="button" class="chip" data-years="20">20 лет</button>
-            <button type="button" class="chip" data-years="10">10 лет</button>
-            <button type="button" class="chip" data-years="5">5 лет</button>
+          <div class="seg-field wide">
+            <span class="field-label">Период</span>
+            <div class="seg" role="group" aria-label="Период">
+              <button type="button" data-start="2000-01-01">С 2000</button>
+              <button type="button" data-years="20">20 лет</button>
+              <button type="button" data-years="10">10 лет</button>
+              <button type="button" data-years="5">5 лет</button>
+            </div>
           </div>
         </div>
       </section>
@@ -163,24 +169,56 @@
   </div>
 
   <div class="submit-bar">
-    <button class="btn btn-primary" type="submit">Запустить прогон</button>
-    <label class="check"><input type="checkbox" name="refresh" {% if v.refresh %}checked{% endif %}>
-      Скачать цены заново</label>
+    <label class="switch">
+      <input type="checkbox" name="refresh" {% if v.refresh %}checked{% endif %}>
+      <span>Скачать цены заново</span>
+    </label>
+    <button class="btn btn-primary btn-lg" type="submit" id="submit">Запустить прогон</button>
   </div>
 </form>
 
 <script>
   const $ = (id) => document.getElementById(id);
+
+  // Подсвечиваем быстрый выбор, если введённое значение совпадает с ним
+  function yearsAgo(years) {
+    const date = new Date();
+    date.setFullYear(date.getFullYear() - years);
+    return date.toISOString().slice(0, 10);
+  }
+  function syncSegments() {
+    const ticker = $("ticker").value.trim().toUpperCase();
+    document.querySelectorAll("[data-ticker]").forEach((button) =>
+      button.classList.toggle("active", button.dataset.ticker === ticker));
+    const start = $("start").value;
+    const open = $("end").value === "";
+    document.querySelectorAll("[data-start]").forEach((button) =>
+      button.classList.toggle("active", open && button.dataset.start === start));
+    document.querySelectorAll("[data-years]").forEach((button) =>
+      button.classList.toggle("active", open && yearsAgo(Number(button.dataset.years)) === start));
+  }
+  ["ticker", "start", "end"].forEach((id) => $(id).addEventListener("input", syncSegments));
+  document.querySelector("form").addEventListener("submit", () => {
+    const button = $("submit");
+    button.classList.add("loading");
+    button.textContent = "Запускаю…";
+    setTimeout(() => { button.disabled = true; }, 0);  // чтобы не отправить форму дважды
+  });
   document.querySelectorAll("[data-ticker]").forEach((button) =>
-    button.addEventListener("click", () => { $("ticker").value = button.dataset.ticker; }));
+    button.addEventListener("click", () => { $("ticker").value = button.dataset.ticker; syncSegments(); }));
   document.querySelectorAll("[data-start]").forEach((button) =>
-    button.addEventListener("click", () => { $("start").value = button.dataset.start; $("end").value = ""; }));
+    button.addEventListener("click", () => {
+      $("start").value = button.dataset.start;
+      $("end").value = "";
+      syncSegments();
+    }));
   document.querySelectorAll("[data-years]").forEach((button) =>
     button.addEventListener("click", () => {
       const date = new Date();
       date.setFullYear(date.getFullYear() - Number(button.dataset.years));
       $("start").value = date.toISOString().slice(0, 10);
       $("end").value = "";
+      syncSegments();
     }));
 
   const holdings = $("holdings");

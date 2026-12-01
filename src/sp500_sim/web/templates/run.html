@@ -19,6 +19,9 @@
   <h3>Идёт прогон</h3>
   <p>Страница обновится сама, когда он закончится.</p>
 </div>
+<div class="skeleton-row" aria-hidden="true">
+  <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
+</div>
 <script>
   const runId = {{ run_id }};
   async function check() {
@@ -47,5 +50,6 @@
   <a class="btn" href="/compare?ids={{ run_id }}">Сравнить с другими</a>
 </div>
 {{ body | safe }}
+<script>{{ charts_js | safe }}</script>
 {% endif %}
 {% endblock %}

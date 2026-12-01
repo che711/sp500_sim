@@ -37,7 +37,7 @@ def _build(prices, name="Купить и держать"):
 def test_report_has_all_sections(prices):
     page, _ = _build(prices)
     assert "Прогон №7" in page
-    assert page.count("<svg") == 4  # два графика, каждый для светлой и тёмной темы
+    assert page.count('class="chart-light"') == 2  # запасные картинки двух графиков
     for heading in ("Итоги", "Капитал", "Просадка", "Доходность по годам", "Сделки"):
         assert heading in page
 
