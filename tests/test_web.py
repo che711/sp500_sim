@@ -296,7 +296,8 @@ def test_compare_marks_the_better_result(web):
     api_run(web, commission=0.02)  # дорогая комиссия: результат хуже
     page = web.get("/compare", params={"ids": "1,2"}).text
     assert 'class="num best"' in page
-    assert page.count('class="num best"') == 5  # итог, доходность, в год, просадка, Sharpe
+    # итог, доходность, в год, просадка, Sharpe, Sortino
+    assert page.count('class="num best"') == 6
 
 
 def test_run_page_embeds_report_in_the_site_theme(web):

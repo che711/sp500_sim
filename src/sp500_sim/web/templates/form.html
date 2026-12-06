@@ -5,7 +5,7 @@
 {% set control %}
   <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ value }}"
          {% if type == "text" %}autocomplete="off" spellcheck="false"{% endif %}
-         {% if name in ("cash", "commission", "slippage", "min_change") %}inputmode="decimal"{% endif %}
+         {% if name in ("cash", "commission", "slippage", "min_change", "cash_rate") %}inputmode="decimal"{% endif %}
          {% if errors.get(name) %}class="invalid"{% endif %}>
 {% endset %}
 <div class="field {{ 'wide' if wide }}">
@@ -25,7 +25,7 @@
 {% endmacro %}
 
 {% macro strategy_row(row, error="") %}
-<div class="srow">
+<div class="srow" style="--row-c: {{ row.color or '#7d6fe0' }}">
   <div class="srow-main">
     <select name="strategy_type" aria-label="Стратегия">
       {% for s in catalog %}
@@ -83,7 +83,7 @@
 <form method="post" action="/runs">
   <div class="layout">
     <div>
-      <section class="card">
+      <section class="card tint-blue">
         <h3>Данные</h3>
         <div class="fields">
           {{ field("ticker", "Тикер", v.ticker, "его торгуют стратегии без своего портфеля", "text", wide=True) }}
@@ -108,19 +108,38 @@
         </div>
       </section>
 
-      <section class="card">
+      <section class="card tint-amber">
         <h3>Брокер</h3>
         <div class="fields">
           {{ field("cash", "Стартовые деньги", v.cash, "", "text", prefix="$", wide=True) }}
           {{ field("commission", "Комиссия", v.commission, "с каждой сделки", "text", suffix="%") }}
           {{ field("slippage", "Проскальзывание", v.slippage, "цена хуже на эту долю", "text", suffix="%") }}
-          {{ field("min_change", "Порог торговли", v.min_change, "не торговать при меньшем изменении доли", "text", suffix="%", wide=True) }}
+          {{ field("min_change", "Порог торговли", v.min_change, "не подстраивать позицию при меньшем изменении доли", "text", suffix="%", wide=True) }}
+          <div class="seg-field wide">
+            <span class="field-label">Доходность денег</span>
+            <div class="seg" role="radiogroup" aria-label="Доходность денег">
+              {% for mode, label in (("none", "Нет"), ("tbill", "T-bills США"), ("fixed", "Своя ставка")) %}
+              <label><input type="radio" name="cash_rate_mode" value="{{ mode }}"
+                     {% if v.cash_rate_mode == mode %}checked{% endif %}><span>{{ label }}</span></label>
+              {% endfor %}
+            </div>
+            <span class="hint">проценты на свободные деньги; T-bills — ставка 3-месячных векселей США по дням</span>
+          </div>
+          <div id="cash-rate-box" class="wide" {% if v.cash_rate_mode != "fixed" %}hidden{% endif %}>
+            {{ field("cash_rate", "Ставка", v.cash_rate, "годовых", "text", suffix="%") }}
+          </div>
+          <div class="field wide">
+            <label class="switch">
+              <input type="checkbox" name="whole_shares" {% if v.whole_shares %}checked{% endif %}>
+              <span>Только целые акции</span>
+            </label>
+          </div>
         </div>
       </section>
     </div>
 
     <div>
-    <section class="card">
+    <section class="card tint-pink">
       <h3>Мой портфель</h3>
       <p class="hint">Ваши акции: тикер, сколько штук и «Стоимость позиции». Это средняя цена, по
         которой вы купили <b>одну</b> акцию, как в вашем приложении. Я покажу график стоимости этих
@@ -141,7 +160,7 @@
       {% if errors.get("portfolio_color") %}<span class="error">{{ errors["portfolio_color"] }}</span>{% endif %}
     </section>
 
-    <section class="card">
+    <section class="card tint-green">
       <h3>Стратегии</h3>
       <p class="hint">До {{ max_strategies }}. Параметры пишутся через запятую: <code>n=200</code>.
         Цвет задаёт линию на графиках и плитку в отчёте.
@@ -221,6 +240,21 @@
       syncSegments();
     }));
 
+  // Поле ставки нужно только для «Своя ставка»
+  document.querySelectorAll('[name="cash_rate_mode"]').forEach((radio) =>
+    radio.addEventListener("change", () => {
+      const fixed = radio.value === "fixed";
+      $("cash-rate-box").hidden = !fixed;
+      if (fixed) $("cash_rate").focus();
+    }));
+
+  // Кромка строки стратегии повторяет выбранный цвет линии
+  $("rows").addEventListener("input", (event) => {
+    if (event.target.classList.contains("color-input")) {
+      event.target.closest(".srow").style.setProperty("--row-c", event.target.value);
+    }
+  });
+
   const holdings = $("holdings");
   $("add-holding").addEventListener("click", () => {
     holdings.appendChild($("holding-template").content.cloneNode(true));
@@ -237,7 +271,9 @@
     if (rows.children.length >= maxRows) return;
     const row = template.content.cloneNode(true);
     // Новая строка получает следующий цвет из палитры
-    row.querySelector(".color-input").value = palette[rows.children.length % palette.length];
+    const color = palette[rows.children.length % palette.length];
+    row.querySelector(".color-input").value = color;
+    row.querySelector(".srow").style.setProperty("--row-c", color);
     rows.appendChild(row);
   });
   rows.addEventListener("click", (event) => {

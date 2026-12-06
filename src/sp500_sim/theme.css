@@ -436,6 +436,21 @@ details > .scroll { margin-bottom: .9rem; }
                        border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
 .switch input:checked { background: #34d399; }
 .switch input:checked::after { transform: translateX(18px); }
+[hidden] { display: none !important; }  /* иначе display у классов (.field) перебивает hidden */
+.card .switch { color: var(--text); }  /* в карточке фон светлый, а не градиент */
+/* Переключатель из радиокнопок выглядит как кнопки .seg */
+.seg label { position: relative; cursor: pointer; }
+.seg label input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label span { display: block; padding: .28rem .8rem; border-radius: 999px; font-size: .8rem; font-weight: 650;
+                  color: var(--muted); }
+.seg label:hover span { color: var(--text); }
+.seg label input:checked + span { background: var(--surface-solid); color: var(--accent-strong);
+                                  box-shadow: 0 1px 5px rgba(0, 0, 0, .16); }
+.seg label input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Плотная таблица: много столбцов с числами (сравнение прогонов) */
+table.data.compact th, table.data.compact td { padding: .55rem .6rem; }
+table.data.compact th { letter-spacing: .04em; }
+table.data.compact td { font-size: .88rem; }
 .submit-bar {
   position: sticky; bottom: 14px; z-index: 6; justify-content: space-between; gap: 1rem;
   padding: .6rem .7rem .6rem 1.2rem; border-radius: 999px; background: var(--nav-bg);
@@ -480,3 +495,110 @@ tr[data-href] { cursor: pointer; }
   .kpis .kpi:nth-child(3) { animation-delay: .12s; }
   .kpis .kpi:nth-child(n+4) { animation-delay: .18s; }
 }
+
+/* ================================================================== цвета
+   Палитра акцентов: у каждой карточки формы, плашки и группы метрик свой цвет.
+   В тёмной теме те же цвета светлее, чтобы читались на тёмном фоне. */
+:root {
+  --c-blue: #3d8ce0; --c-violet: #7d6fe0; --c-pink: #e0609a; --c-amber: #e08a2e;
+  --c-green: #25a872; --c-cyan: #1fa9c2; --c-red: #e05a5a; --c-gray: #7a7699;
+  /* Фон: фиолетовый градиент с мягкими цветными пятнами */
+  --bg-image:
+    radial-gradient(42rem 30rem at 8% 0%, rgba(120, 200, 255, .55), transparent 70%),
+    radial-gradient(36rem 28rem at 100% 8%, rgba(255, 140, 200, .45), transparent 70%),
+    radial-gradient(40rem 32rem at 85% 100%, rgba(255, 196, 120, .40), transparent 70%),
+    radial-gradient(34rem 26rem at 0% 95%, rgba(110, 230, 190, .30), transparent 70%),
+    linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  --brand-gradient: linear-gradient(135deg, #6a7ef5 0%, #9b5de5 55%, #f15bb5 100%);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --c-blue: #6cb6ff; --c-violet: #a99bff; --c-pink: #ff8fb8; --c-amber: #ffb35c;
+    --c-green: #5fe0a8; --c-cyan: #5fd8e8; --c-red: #ff8a85; --c-gray: #a9a5d0;
+    --bg-image:
+      radial-gradient(42rem 30rem at 8% 0%, rgba(60, 120, 220, .30), transparent 70%),
+      radial-gradient(36rem 28rem at 100% 8%, rgba(200, 70, 150, .25), transparent 70%),
+      radial-gradient(40rem 32rem at 85% 100%, rgba(220, 130, 60, .18), transparent 70%),
+      radial-gradient(34rem 26rem at 0% 95%, rgba(40, 170, 130, .18), transparent 70%),
+      linear-gradient(135deg, #17153a 0%, #2d1b4f 100%);
+  }
+}
+:root[data-theme="dark"] {
+  --c-blue: #6cb6ff; --c-violet: #a99bff; --c-pink: #ff8fb8; --c-amber: #ffb35c;
+  --c-green: #5fe0a8; --c-cyan: #5fd8e8; --c-red: #ff8a85; --c-gray: #a9a5d0;
+  --bg-image:
+    radial-gradient(42rem 30rem at 8% 0%, rgba(60, 120, 220, .30), transparent 70%),
+    radial-gradient(36rem 28rem at 100% 8%, rgba(200, 70, 150, .25), transparent 70%),
+    radial-gradient(40rem 32rem at 85% 100%, rgba(220, 130, 60, .18), transparent 70%),
+    radial-gradient(34rem 26rem at 0% 95%, rgba(40, 170, 130, .18), transparent 70%),
+    linear-gradient(135deg, #17153a 0%, #2d1b4f 100%);
+}
+
+/* ---------- логотип, заголовки, кнопки ---------- */
+.brand svg { background: linear-gradient(135deg, #ffb86b, #f15bb5); border-radius: 9px; padding: 4px;
+             stroke: #fff; box-shadow: 0 3px 10px rgba(241, 91, 181, .35); }
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  /* background-image, а не background: сокращённая запись сбросила бы обрезку фона по тексту */
+  .hero h1 { background-image: linear-gradient(120deg, var(--c-violet), var(--c-pink) 55%, var(--c-amber));
+             display: inline-block; }  /* градиент по ширине текста, а не всей карточки */
+}
+h2::before { content: ""; display: inline-block; width: 1.5rem; height: .32rem; border-radius: 3px;
+             margin-right: .6rem; vertical-align: middle;
+             background: linear-gradient(90deg, #8ec5fc, #f7a8d8, #ffd29d); }
+/* :root поднимает вес правила: иначе тёмная тема для .btn перекрашивает главную кнопку в серый */
+:root .btn.btn-primary { background: var(--brand-gradient); color: #fff;
+                         box-shadow: 0 6px 18px rgba(155, 93, 229, .38); }
+.alert-info { background: var(--surface); color: var(--text); border-color: transparent;
+              border-left: 4px solid var(--c-blue); }
+
+/* ---------- цветные плашки ---------- */
+.chip[class*="c-"] { background: color-mix(in srgb, var(--chip) 16%, transparent);
+                     color: color-mix(in srgb, var(--chip) 75%, var(--text)); }
+.c-blue { --chip: var(--c-blue); } .c-violet { --chip: var(--c-violet); } .c-pink { --chip: var(--c-pink); }
+.c-amber { --chip: var(--c-amber); } .c-green { --chip: var(--c-green); } .c-gray { --chip: var(--c-gray); }
+
+/* ---------- карточки формы: свой цвет у каждой ---------- */
+.tint-blue { --tint: var(--c-blue); } .tint-amber { --tint: var(--c-amber); }
+.tint-pink { --tint: var(--c-pink); } .tint-green { --tint: var(--c-green); }
+.card[class*="tint-"] {
+  /* Цветная полоска сверху: фон, а не отдельный элемент, поэтому повторяет скругление */
+  background: linear-gradient(90deg, var(--tint), color-mix(in srgb, var(--tint) 35%, transparent))
+              top / 100% 5px no-repeat, var(--surface);
+}
+.card[class*="tint-"] > h3 { color: var(--tint); display: flex; align-items: center; gap: .55rem; }
+.card[class*="tint-"] > h3::before {
+  content: ""; width: .8rem; height: .8rem; border-radius: 4px; background: var(--tint);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--tint) 20%, transparent);
+}
+.card[class*="tint-"] .input-group .affix { background: color-mix(in srgb, var(--tint) 14%, transparent);
+                                            color: var(--tint); }
+.card[class*="tint-"] input:focus, .card[class*="tint-"] select:focus { outline-color: var(--tint);
+                                                                         border-color: var(--tint); }
+.card[class*="tint-"] .seg { background: color-mix(in srgb, var(--tint) 10%, transparent); }
+.card[class*="tint-"] .seg button.active,
+.card[class*="tint-"] .seg label input:checked + span { background: var(--tint); color: #fff;
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--tint) 40%, transparent); }
+.card[class*="tint-"] .switch input:checked { background: var(--tint); }
+.card[class*="tint-"] .btn-small { color: var(--tint); border-color: color-mix(in srgb, var(--tint) 35%, transparent); }
+.catalog-item code { align-self: start; justify-self: start; }
+.card[class*="tint-"] .catalog-item code { background: color-mix(in srgb, var(--tint) 14%, transparent);
+                                           color: color-mix(in srgb, var(--tint) 70%, var(--text)); }
+/* Строка стратегии: кромка цвета её линии на графике */
+.srow { border-left: 5px solid var(--row-c, var(--line)); }
+
+/* ---------- таблицы ---------- */
+table.data th { background: color-mix(in srgb, var(--c-violet) 8%, transparent); }
+table.data td.best::before { content: "● "; font-size: .65em; vertical-align: .15em; }
+/* Группы метрик в таблице итогов */
+table.data tr.group td { padding: .5rem 1rem .35rem; font-size: .7rem; font-weight: 800; letter-spacing: .12em;
+                         text-transform: uppercase; color: var(--g);
+                         background: color-mix(in srgb, var(--g) 9%, transparent);
+                         border-left: 4px solid var(--g); }
+table.data tbody tr.group:hover td { background: color-mix(in srgb, var(--g) 9%, transparent); }
+.g-ret { --g: var(--c-green); } .g-risk { --g: var(--c-pink); }
+.g-market { --g: var(--c-blue); } .g-trade { --g: var(--c-amber); }
+/* Доходность по годам: тепловая карта, чем сильнее движение, тем насыщеннее цвет */
+table.data td.heat { font-weight: 650; }
+/* Заливка ярче, чем цвет текста --good и --bad: тёмные оттенки поверх фона выглядят серыми */
+table.data td.heat.pos { background: color-mix(in srgb, #34d399 calc(var(--heat) * 45%), transparent); }
+table.data td.heat.neg { background: color-mix(in srgb, #fb7185 calc(var(--heat) * 45%), transparent); }

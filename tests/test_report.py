@@ -1,3 +1,5 @@
+import re
+
 from sp500_sim.broker import Broker
 from sp500_sim.colors import lighten
 from sp500_sim.config import parse_config
@@ -130,3 +132,18 @@ def test_dark_theme_lightens_custom_color(prices):
 def test_light_custom_color_gets_dark_text(prices):
     assert 'class="kpi on-light"' in _with_colors(prices, ["#ffff00", None])
     assert "on-light" not in _with_colors(prices, ["#7d6fe0", None])
+
+
+def test_metric_groups_cover_every_metric_once():
+    from sp500_sim.metrics import LABELS, METRIC_GROUPS
+
+    keys = [key for _, _, group in METRIC_GROUPS for key in group]
+    assert sorted(keys) == sorted(LABELS)
+
+
+def test_totals_are_grouped_and_years_are_a_heatmap(prices):
+    results = [run_strategy(prices, BuyAndHold(), "bh", 10_000, Broker(0, 0, 0.01))]
+    config = parse_config({"strategies": [{"name": "bh", "type": "buy_and_hold"}]}).to_dict()
+    body = build_body(results, META, config)
+    assert body.count('<tr class="group ') == 4
+    assert re.search(r'<td class="num heat (pos|neg)" style="--heat:[01]\.\d\d">', body)

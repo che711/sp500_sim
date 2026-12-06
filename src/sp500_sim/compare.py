@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+from dataclasses import MISSING, fields
 from typing import Any
+
+from .config import SECTIONS
 
 
 def _flatten(meta: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     flat: dict[str, Any] = {}
     for section in ("data", "broker", "run"):
-        for key, value in config[section].items():
+        # У прогонов, сохранённых раньше, новых параметров нет: для них берётся значение по
+        # умолчанию, с которым они и считались. Иначе сравнение показало бы ложное отличие.
+        defaults = {
+            f.name: f.default for f in fields(SECTIONS[section]) if f.default is not MISSING
+        }
+        for key, value in {**defaults, **config[section]}.items():
             if key != "cache_dir":
                 flat[f"{section}.{key}"] = value
     mine = config.get("my_portfolio")

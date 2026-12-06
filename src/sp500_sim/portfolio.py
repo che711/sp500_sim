@@ -23,6 +23,13 @@ class Portfolio:
         self.cash = float(cash)
         self.positions: dict[str, float] = {}  # тикер -> число акций
         self.trades: list[Trade] = []
+        self.interest = 0.0  # сколько всего начислено процентов на деньги
+
+    def accrue(self, growth: float) -> None:
+        """Начисляет проценты на свободные деньги: growth - во сколько раз они выросли."""
+        earned = self.cash * (growth - 1)
+        self.cash += earned
+        self.interest += earned
 
     def value(self, prices: Mapping[str, float]) -> float:
         """Стоимость всего портфеля: деньги плюс позиции по заданным ценам."""

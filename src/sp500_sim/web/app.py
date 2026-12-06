@@ -21,7 +21,7 @@ from .. import service, storage
 from ..compare import config_diff
 from ..config import REBALANCE_MODES, Config, default_config
 from ..errors import SimError
-from ..metrics import fmt_money, fmt_pct
+from ..metrics import COMPARE_COLUMNS, fmt_money, fmt_pct, format_metric
 from ..report import HIGHER_IS_BETTER, PALETTES, build_body, build_html
 from ..storage import RunNotFinishedError, StorageError
 from ..theme import CHARTS_JS, CSS, FAVICON, HEAD_JS, LOGO_SVG, TOGGLE_JS
@@ -65,14 +65,19 @@ def _records(df: Any) -> list[dict[str, Any]]:
     return json.loads(df.to_json(orient="records", force_ascii=False))
 
 
+def _known(value: Any) -> bool:
+    """Есть ли значение метрики: у старых прогонов новых метрик нет (None или NaN)."""
+    return value is not None and value == value
+
+
 def _best_values(rows: list[dict[str, Any]]) -> dict[str, float]:
     """Лучшее значение каждой метрики, если лидер один: такие ячейки подсвечиваются."""
     best: dict[str, float] = {}
     if len(rows) < 2:
         return best
     for key in HIGHER_IS_BETTER:
-        values = [r[key] for r in rows]
-        if values.count(max(values)) == 1:
+        values = [r[key] for r in rows if _known(r[key])]
+        if len(values) > 1 and values.count(max(values)) == 1:
             best[key] = max(values)
     return best
 
@@ -120,6 +125,9 @@ def create_app(
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     templates.env.filters["pct"] = fmt_pct
     templates.env.filters["money"] = fmt_money
+    templates.env.filters["metric"] = lambda value, key: format_metric(
+        key, value if _known(value) else None
+    )
     templates.env.globals.update(
         STATUS_WORDS=STATUS_WORDS,
         theme_css=CSS,
@@ -235,6 +243,7 @@ def create_app(
             "best": _best_values(rows),
             "diff": diff,
             "ids": run_ids,
+            "columns": COMPARE_COLUMNS,
             "active": "compare",
         }
         return templates.TemplateResponse(request, "compare.html", context)

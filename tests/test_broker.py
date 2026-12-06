@@ -71,3 +71,19 @@ def test_purchases_shrink_proportionally_when_cash_is_short():
     rebalance(pf, {"A": 0.5, "B": 0.5}, {"A": 10.0, "B": 10.0}, commission=0.01, min_change=0)
     assert pf.cash >= -1e-9
     assert pf.positions["A"] == pytest.approx(pf.positions["B"])  # пропорции сохранились
+
+
+def test_small_new_position_is_opened():
+    # Доля 0.5% меньше порога 1%, но бумаги ещё нет: её нужно купить, а не пропустить
+    pf = Portfolio(1000)
+    rebalance(pf, {"A": 0.995, "B": 0.005}, {"A": 10.0, "B": 10.0})
+    assert pf.positions == pytest.approx({"A": 99.5, "B": 0.5})
+
+
+def test_small_position_is_closed_on_exit():
+    # Позиция подешевела до 0.5% портфеля: при выходе в деньги она продаётся целиком
+    pf = Portfolio(995)
+    pf.positions["A"] = 0.5
+    rebalance(pf, {"A": 0.0}, {"A": 10.0})
+    assert pf.positions["A"] == pytest.approx(0)
+    assert pf.cash == pytest.approx(1000)

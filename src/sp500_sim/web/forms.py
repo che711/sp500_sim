@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from itertools import zip_longest
 from typing import Any
 
-from ..config import MAX_PORTFOLIO_ASSETS, Config, collect_config, parse_config
+from ..config import MAX_PORTFOLIO_ASSETS, TBILL, Config, collect_config, parse_config
 from ..report import PALETTES
 from ..strategies import REGISTRY
 
@@ -65,6 +65,11 @@ class FormValues:
     commission: str = ""
     slippage: str = ""
     min_change: str = ""
+    # Доходность денег: none, tbill или fixed (тогда ставка в cash_rate, в процентах).
+    # Пустой режим (старые формы) - режим угадывается по тексту cash_rate.
+    cash_rate_mode: str = ""
+    cash_rate: str = ""
+    whole_shares: bool = False
     refresh: bool = False
     strategies: list[StrategyRow] = field(default_factory=list)
     holdings: list[HoldingRow] = field(default_factory=list)
@@ -80,6 +85,9 @@ class FormValues:
             commission=_percent(config.broker.commission),
             slippage=_percent(config.broker.slippage),
             min_change=_percent(config.broker.min_change),
+            cash_rate_mode=_cash_rate_mode(config.run.cash_rate),
+            cash_rate="" if config.run.cash_rate in (TBILL, 0) else _percent(config.run.cash_rate),
+            whole_shares=config.broker.whole_shares,
             strategies=[
                 StrategyRow(
                     type=s.type,
@@ -126,6 +134,9 @@ class FormValues:
             commission=text("commission"),
             slippage=text("slippage"),
             min_change=text("min_change"),
+            cash_rate_mode=text("cash_rate_mode"),
+            cash_rate=text("cash_rate"),
+            whole_shares=form.get("whole_shares") is not None,
             refresh=form.get("refresh") is not None,
             strategies=[StrategyRow(*(str(x).strip() for x in row)) for row in rows],
             holdings=[HoldingRow(*(str(x).strip() for x in row)) for row in holdings],
@@ -135,6 +146,35 @@ class FormValues:
 
 def _percent(fraction: float) -> str:
     return f"{fraction * 100:.6g}"
+
+
+def _cash_rate_mode(rate: float | str) -> str:
+    if rate == TBILL:
+        return TBILL
+    return "fixed" if rate else "none"
+
+
+def _parse_cash_rate(values: FormValues, errors: dict[str, str]) -> float | str | None:
+    """Доходность денег из формы. Своя ставка вводится в процентах годовых (3 или 3,5)."""
+    mode, text = values.cash_rate_mode, values.cash_rate.strip()
+    if mode == "none":
+        return 0.0
+    if mode == TBILL:
+        return TBILL
+    if not mode:  # старая форма без переключателя: текст или пусто
+        word = text.lower().replace("-", "").replace(" ", "")
+        if word in (TBILL, "tbills"):
+            return TBILL
+        if not word:
+            return 0.0
+    elif mode != "fixed":
+        errors["cash_rate"] = "выберите: нет, T-bills или своя ставка"
+        return None
+    percent = _number(text, "cash_rate", {})
+    if percent is None:
+        errors["cash_rate"] = "нужно число в процентах, например 3"
+        return None
+    return percent / 100
 
 
 def format_params(params: Mapping[str, Any]) -> str:
@@ -234,6 +274,10 @@ def parse_form(
         percent = _number(getattr(values, name), name, errors)
         if percent is not None:
             raw["broker"][name] = percent / 100
+    raw["broker"]["whole_shares"] = values.whole_shares
+    cash_rate = _parse_cash_rate(values, errors)
+    if cash_rate is not None:
+        raw["run"]["cash_rate"] = cash_rate
 
     filled = [
         h for h in values.holdings if h.ticker or h.qty or h.price
@@ -294,6 +338,8 @@ def parse_form(
         detail = exc.detail
         if key in PERCENT_LIMITS:
             detail = f"нужно число не меньше 0 и меньше {PERCENT_LIMITS[key]} %"
+        elif key == "cash_rate":
+            detail = "нужно число от 0 до 50 % годовых"
         errors.setdefault(key, detail)
 
     if errors or config is None:
