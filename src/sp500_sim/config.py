@@ -26,6 +26,8 @@ MAX_TICKERS = 40  # разных бумаг во всём прогоне
 MAX_HOLDINGS = 30  # позиций в «Моём портфеле»
 DEFAULT_PORTFOLIO_NAME = "Мой портфель"
 WEIGHT_TOLERANCE = 0.05  # на сколько процентов сумма весов может отличаться от 100
+TBILL = "tbill"  # доходность денег по ставке 3-месячных T-bills США (^IRX), по дням
+MAX_CASH_RATE = 0.5
 
 
 class ConfigError(SimError):
@@ -101,6 +103,7 @@ class BrokerConfig:
     commission: float = 0.0005
     slippage: float = 0.0005
     min_change: float = 0.01
+    whole_shares: bool = False  # только целые акции (иначе дробные, как у многих брокеров)
 
     def __post_init__(self) -> None:
         errors = [
@@ -108,16 +111,33 @@ class BrokerConfig:
             _range_error("broker", "slippage", self.slippage, 0, 0.1),
             _range_error("broker", "min_change", self.min_change, 0, 1),
         ]
+        if not isinstance(self.whole_shares, bool):
+            errors.append(_err("broker", "whole_shares", "нужно true или false"))
         _raise_all([e for e in errors if e])
 
 
 @dataclass(frozen=True)
 class RunConfig:
     cash: float = 10_000.0
+    # Доходность свободных денег: годовая ставка (0.03 = 3%) или "tbill" - ставка T-bills
+    # США по дням. 0 - деньги ничего не приносят.
+    cash_rate: float | str = 0.0
 
     def __post_init__(self) -> None:
+        errors = []
         if not _is_number(self.cash) or self.cash <= 0:
-            _raise_all([_err("run", "cash", f"нужно положительное число, получено {self.cash!r}")])
+            errors.append(_err("run", "cash", f"нужно положительное число, получено {self.cash!r}"))
+        rate = self.cash_rate
+        if rate != TBILL and (not _is_number(rate) or not 0 <= rate < MAX_CASH_RATE):
+            errors.append(
+                _err(
+                    "run",
+                    "cash_rate",
+                    f"нужна годовая ставка от 0 до {MAX_CASH_RATE} (0.03 = 3%) "
+                    f'или "{TBILL}", получено {rate!r}',
+                )
+            )
+        _raise_all(errors)
 
 
 @dataclass(frozen=True)

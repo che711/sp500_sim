@@ -5,11 +5,11 @@
 <h1>Прогон №{{ run_id }}</h1>
 <div class="chips">
   <span class="badge {{ meta.status }}">{{ STATUS_WORDS.get(meta.status, meta.status) }}</span>
-  <span class="chip">{{ meta.ticker }}</span>
-  {% if meta.data_start %}<span class="chip">{{ meta.data_start }} — {{ meta.data_end }}</span>{% endif %}
-  <span class="chip">комиссия {{ "%.4g" | format(config.broker.commission * 100) }}%</span>
-  <span class="chip">старт $ {{ config.run.cash | money }}</span>
-  <span class="chip">{{ meta.created_at[:16] | replace("T", " ") }} UTC</span>
+  <span class="chip c-blue">{{ meta.ticker }}</span>
+  {% if meta.data_start %}<span class="chip c-violet">{{ meta.data_start }} — {{ meta.data_end }}</span>{% endif %}
+  <span class="chip c-amber">комиссия {{ "%.4g" | format(config.broker.commission * 100) }}%</span>
+  <span class="chip c-green">старт $ {{ config.run.cash | money }}</span>
+  <span class="chip c-gray">{{ meta.created_at[:16] | replace("T", " ") }} UTC</span>
 </div>
 </section>
 

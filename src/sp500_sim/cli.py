@@ -15,7 +15,7 @@ from .compare import config_diff
 from .config import default_config, load_config
 from .engine import RunResult
 from .errors import SimError
-from .metrics import fmt_money, fmt_pct, format_metrics
+from .metrics import COMPARE_COLUMNS, format_metric, format_metrics
 from .report import build_html
 from .service import run_and_save
 
@@ -74,6 +74,11 @@ def cmd_runs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _known(value: object) -> object:
+    """Пустое значение метрики (у старых прогонов новых метрик нет) -> None."""
+    return None if value is None or value != value else value
+
+
 def cmd_compare(args: argparse.Namespace) -> int:
     ids = list(dict.fromkeys(args.ids))
     with closing(storage.connect(Path(args.dir) / DB_NAME, must_exist=True)) as conn:
@@ -85,12 +90,10 @@ def cmd_compare(args: argparse.Namespace) -> int:
             "№": table["run_id"],
             "Тикер": table["ticker"],
             "Стратегия": table["strategy"],
-            "Итог, $": table["final_value"].map(fmt_money),
-            "Доходность": table["total_return"].map(fmt_pct),
-            "В год": table["cagr"].map(fmt_pct),
-            "Просадка": table["max_drawdown"].map(fmt_pct),
-            "Sharpe": table["sharpe"].map(lambda v: f"{v:.2f}"),
-            "Сделок": table["n_trades"],
+            **{
+                label: [format_metric(key, _known(v)) for v in table[key]]
+                for key, label in COMPARE_COLUMNS
+            },
         }
     )
     print(shown.to_string(index=False))

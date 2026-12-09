@@ -15,9 +15,9 @@ from matplotlib.figure import Figure
 from matplotlib.ticker import FuncFormatter, LogLocator, MaxNLocator, NullFormatter, NullLocator
 
 from .colors import lighten, luminance
-from .config import REBALANCE_MODES
+from .config import REBALANCE_MODES, TBILL
 from .engine import RunResult
-from .metrics import LABELS, fmt_money, fmt_pct, format_metrics, yearly_returns
+from .metrics import LABELS, METRIC_GROUPS, fmt_money, fmt_pct, format_metrics, yearly_returns
 from .theme import CHARTS_JS, CSS, FAVICON, HEAD_JS, TOGGLE_JS
 
 # Цвета линий совпадают с цветами плиток стратегий (tile-0 ... tile-5 в theme.css)
@@ -31,9 +31,20 @@ AXIS = {
 }
 MAX_TRADE_ROWS = 1000
 PRICE_MISMATCH = 6  # во сколько раз ваша средняя цена может отличаться от цены в данных
-HIGHER_IS_BETTER = ("final_value", "total_return", "cagr", "max_drawdown", "sharpe")
+HIGHER_IS_BETTER = (
+    "final_value",
+    "total_return",
+    "cagr",
+    "max_drawdown",
+    "sharpe",
+    "sortino",
+    "calmar",
+    "alpha",
+)
 
-Cell = str | tuple[str, str]  # текст или (текст, css-класс)
+# Ячейка: текст, (текст, css-класс) или (текст, css-класс, стиль)
+Cell = str | tuple[str, str] | tuple[str, str, str]
+HEAT_FULL = 0.30  # доходность за год, при которой цвет ячейки самый насыщенный
 
 
 def _esc(value: object) -> str:
@@ -203,8 +214,10 @@ def _table(
     css: str = "data",
     num_from: int | None = 1,
     wrapper: str = "card table-card",
+    groups: dict[int, tuple[str, str]] | None = None,
 ) -> str:
-    """Колонки с номера num_from и дальше выровнены по правому краю (None - все слева)."""
+    """Колонки с номера num_from и дальше выровнены по правому краю (None - все слева).
+    groups: номер строки -> (заголовок, css-класс): перед этой строкой идёт заголовок группы."""
 
     def is_num(i: int) -> bool:
         return num_from is not None and i >= num_from
@@ -214,12 +227,20 @@ def _table(
         for i, h in enumerate(header)
     )
     body = []
-    for row in rows:
+    for n, row in enumerate(rows):
+        if groups and n in groups:
+            title, group_css = groups[n]
+            body.append(
+                f'<tr class="group {group_css}"><td colspan="{len(header)}">{_esc(title)}</td></tr>'
+            )
         cells = []
         for i, cell in enumerate(row):
-            text, extra = cell if isinstance(cell, tuple) else (cell, "")
+            text, extra, style = (cell + ("",))[:3] if isinstance(cell, tuple) else (cell, "", "")
             classes = " ".join(c for c in ("num" if is_num(i) else "", extra) if c)
-            cells.append(f'<td class="{classes}">{text}</td>' if classes else f"<td>{text}</td>")
+            attrs = (f' class="{classes}"' if classes else "") + (
+                f' style="{style}"' if style else ""
+            )
+            cells.append(f"<td{attrs}>{text}</td>")
         body.append("<tr>" + "".join(cells) + "</tr>")
     return (
         f'<div class="{wrapper}"><table class="{css}">'
@@ -347,17 +368,47 @@ def _kpis(
 def _metrics_table(results: list[RunResult]) -> str:
     formatted = [format_metrics(r.metrics) for r in results]
     rows: list[list[Cell]] = []
-    for key, label in LABELS.items():
-        best = None
-        if key in HIGHER_IS_BETTER and len(results) > 1:
-            values = [r.metrics[key] for r in results]
-            if values.count(max(values)) == 1:  # подсвечиваем, только если лидер один
-                best = values.index(max(values))
-        cells: list[Cell] = [_esc(label)]
-        for i, f in enumerate(formatted):
-            cells.append((_esc(f[label]), "best" if i == best else ""))
-        rows.append(cells)
-    return _table(["Метрика"] + [r.name for r in results], rows)
+    groups: dict[int, tuple[str, str]] = {}
+    for title, css, keys in METRIC_GROUPS:
+        groups[len(rows)] = (title, css)
+        rows += [_metric_row(key, results, formatted) for key in keys]
+    return _table(["Метрика"] + [r.name for r in results], rows, groups=groups)
+
+
+def _metric_row(key: str, results: list[RunResult], formatted: list[dict[str, str]]) -> list[Cell]:
+    """Строка таблицы итогов: название метрики и её значения, лучшее подсвечено."""
+    label = LABELS[key]
+    best = None
+    values = [r.metrics.get(key) for r in results]
+    known = [v for v in values if v is not None]
+    # Подсвечиваем, только если лидер один
+    if key in HIGHER_IS_BETTER and len(known) > 1 and known.count(max(known)) == 1:
+        best = values.index(max(known))
+    cells: list[Cell] = [_esc(label)]
+    for i, f in enumerate(formatted):
+        cells.append((_esc(f[label]), "best" if i == best else ""))
+    return cells
+
+
+def cash_rate_text(rate: float | str | None) -> str:
+    """Как описать доходность денег в отчёте и при сравнении."""
+    if rate == TBILL:
+        return "ставка T-bills США (^IRX), по дням"
+    if not rate:
+        return "нет (0%)"
+    return f"{float(rate) * 100:.4g}% годовых"
+
+
+def _metrics_note(config: dict[str, Any]) -> str:
+    """Пояснение под таблицей итогов: от чего считаются Sharpe, Sortino, альфа и бета."""
+    rate = cash_rate_text(config["run"].get("cash_rate"))
+    text = (
+        f"Доходность денег: {rate}. Sharpe, Sortino и альфа считаются сверх неё. "
+        f"Бета и альфа — относительно {config['data']['ticker']}, если эта бумага есть в "
+        "прогоне. «В рынке» — средняя доля капитала в бумагах, «Оборот в год» — какую часть "
+        "капитала в среднем перекладывали за год."
+    )
+    return f'<p class="note-bg">{_esc(text)}</p>'
 
 
 def _yearly_table(results: list[RunResult]) -> str:
@@ -366,7 +417,8 @@ def _yearly_table(results: list[RunResult]) -> str:
     for year, row in yearly.iterrows():
         cells: list[Cell] = [_esc(year)]
         for value in row:
-            cells.append((fmt_pct(value), _sign_class(value)))
+            heat = min(abs(value) / HEAT_FULL, 1.0)  # насыщенность цвета: тепловая карта
+            cells.append((fmt_pct(value), f"heat {_sign_class(value)}", f"--heat:{heat:.2f}"))
         rows.append(cells)
     return _table(["Год"] + [r.name for r in results], rows)
 
@@ -502,6 +554,8 @@ def _params_table(meta: dict[str, Any], config: dict[str, Any]) -> str:
         ["Комиссия", _esc(f"{broker['commission'] * 100:.4g}%")],
         ["Проскальзывание", _esc(f"{broker['slippage'] * 100:.4g}%")],
         ["Порог ребалансировки", _esc(f"{broker['min_change'] * 100:.4g}%")],
+        ["Только целые акции", "да" if broker.get("whole_shares") else "нет"],
+        ["Доходность денег", _esc(cash_rate_text(config["run"].get("cash_rate")))],
         ["Коммит кода", f"<code>{_esc(meta['git_commit'])}</code>" if meta["git_commit"] else "—"],
         ["Время прогона (UTC)", _esc(meta["created_at"])],
     ]
@@ -539,7 +593,11 @@ def build_body(results: list[RunResult], meta: dict[str, Any], config: dict[str,
     positions = _positions_table(config, meta, summary)
     sections = [
         ("sec-overview", "Обзор", _kpis(results, colors, notes, summary)),
-        ("sec-totals", "Итоги", f"<h2>Итоги</h2>\n{_metrics_table(results)}"),
+        (
+            "sec-totals",
+            "Итоги",
+            f"<h2>Итоги</h2>\n{_metrics_table(results)}{_metrics_note(config)}",
+        ),
     ]
     if positions:
         sections.append(("sec-positions", "Позиции", positions))

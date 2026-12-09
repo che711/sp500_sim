@@ -7,6 +7,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -14,7 +15,7 @@ import pandas as pd
 from .broker import Broker
 from .config import Position
 from .errors import SimError
-from .metrics import compute_metrics
+from .metrics import Metrics, compute_metrics
 from .portfolio import Portfolio
 from .strategies import Strategy
 
@@ -33,10 +34,37 @@ class RunResult:
     equity: pd.Series  # стоимость портфеля по закрытиям
     trades: pd.DataFrame  # колонки TRADE_COLUMNS
     start_cash: float
+    exposure: pd.Series | None = None  # доля капитала в бумагах по закрытиям
+    risk_free: pd.Series | None = None  # дневная доходность денег
+    benchmark: pd.Series | None = None  # дневная доходность эталонной бумаги (для беты)
+    interest: float = 0.0  # всего начислено процентов на деньги
+    saved_metrics: dict[str, Any] | None = None  # метрики, прочитанные из базы
 
     @cached_property
-    def metrics(self) -> dict[str, float]:
-        return compute_metrics(self.equity, len(self.trades), self.start_cash)
+    def metrics(self) -> Metrics:
+        if self.saved_metrics is not None:
+            return self.saved_metrics
+        return compute_metrics(
+            self.equity,
+            self.start_cash,
+            self.trades,
+            risk_free=self.risk_free,
+            benchmark=self.benchmark,
+            exposure=self.exposure,
+            interest=self.interest,
+        )
+
+
+def cash_returns(index: pd.DatetimeIndex, rates: pd.Series | None) -> pd.Series | None:
+    """Дневная доходность денег по годовой ставке rates (доля, по тем же датам, что index).
+
+    Проценты за день i начисляются по ставке, известной на закрытии дня i-1, за все
+    календарные дни между ними (выходные тоже). Первый день - без процентов."""
+    if rates is None:
+        return None
+    days = index.to_series().diff().dt.days.fillna(0).to_numpy()
+    previous = rates.shift(1).fillna(0.0).to_numpy(dtype=float)
+    return pd.Series((1 + previous) ** (days / 365) - 1, index=index, name="risk_free")
 
 
 def _check_target(value: object, name: str, day: pd.Timestamp) -> float:
@@ -95,6 +123,9 @@ def run_portfolio(
     start_cash: float,
     broker: Broker,
     rebalance: str = "never",
+    *,
+    risk_free: pd.Series | None = None,
+    benchmark: pd.Series | None = None,
 ) -> RunResult:
     """Решение принимается по закрытию дня i, исполняется по открытию дня i+1.
     Стратегия получает только историю до дня i включительно, будущее ей недоступно.
@@ -102,7 +133,11 @@ def run_portfolio(
     weights - доли бумаг в портфеле (в сумме 1). Стратегия отдаёт одно число от 0 до 1:
     какая часть денег сейчас в портфеле. Когда оно меняется, все бумаги приводятся к
     своим долям. Иначе веса остаются как есть и подтягиваются к целевым только по
-    расписанию rebalance (never, monthly, quarterly, yearly)."""
+    расписанию rebalance (never, monthly, quarterly, yearly).
+
+    risk_free - дневная доходность денег (см. cash_returns): на свободные деньги каждое утро
+    до торговли начисляются проценты. benchmark - дневная доходность эталона, только для
+    метрик (бета, альфа)."""
     tickers = list(weights)
     frames = {t: assets[t] for t in tickers}
     index = frames[tickers[0]].index
@@ -110,12 +145,17 @@ def run_portfolio(
     closes = {t: frames[t]["Close"].to_numpy(dtype=float) for t in tickers}
     view = basket_frame(frames, weights)
 
+    growth = None if risk_free is None else (1 + risk_free.reindex(index).fillna(0.0)).to_numpy()
+
     pf = Portfolio(start_cash)
     equity: list[float] = []
+    exposure: list[float] = []
     wanted: float | None = None
     applied: float | None = None
 
     for i, day in enumerate(index):
+        if growth is not None:
+            pf.accrue(growth[i])
         if wanted is not None:
             due = (
                 applied is None or wanted != applied or _rebalance_due(rebalance, index[i - 1], day)
@@ -124,7 +164,10 @@ def run_portfolio(
                 targets = {t: wanted * weights[t] for t in tickers}
                 broker.rebalance(pf, day, targets, {t: opens[t][i] for t in tickers})
                 applied = wanted
-        equity.append(pf.value({t: closes[t][i] for t in tickers}))
+        prices = {t: closes[t][i] for t in tickers}
+        total = pf.value(prices)
+        equity.append(total)
+        exposure.append((total - pf.cash) / total if total > 0 else 0.0)
         wanted = _check_target(strategy.target(view.iloc[: i + 1]), name, day)
 
     trades = pd.DataFrame(
@@ -137,6 +180,10 @@ def run_portfolio(
         equity=pd.Series(equity, index=index, name="equity"),
         trades=trades,
         start_cash=start_cash,
+        exposure=pd.Series(exposure, index=index, name="exposure"),
+        risk_free=risk_free,
+        benchmark=benchmark,
+        interest=pf.interest,
     )
 
 
@@ -148,7 +195,12 @@ def run_strategy(
 
 
 def run_holdings(
-    frames: Mapping[str, pd.DataFrame], positions: list[Position], name: str
+    frames: Mapping[str, pd.DataFrame],
+    positions: list[Position],
+    name: str,
+    *,
+    risk_free: pd.Series | None = None,
+    benchmark: pd.Series | None = None,
 ) -> RunResult:
     """Как менялась бы стоимость ваших нынешних акций в прошлом: количество на цену.
 
@@ -165,4 +217,7 @@ def run_holdings(
         equity=total.rename("equity"),
         trades=pd.DataFrame(columns=TRADE_COLUMNS),
         start_cash=float(total.iloc[0]),
+        exposure=pd.Series(1.0, index=index, name="exposure"),  # денег нет, всё в акциях
+        risk_free=risk_free,
+        benchmark=benchmark,
     )

@@ -5,22 +5,32 @@ from __future__ import annotations
 import logging
 import subprocess
 from datetime import UTC, datetime
+from pathlib import Path
+
+import pandas as pd
 
 from .broker import Broker
-from .config import Config, StrategyConfig, needed_tickers
-from .data import align, fingerprint_many, load_many
-from .engine import RunResult, run_holdings, run_portfolio
+from .config import TBILL, Config, StrategyConfig, needed_tickers
+from .data import RATE_TICKER, PriceData, align, fingerprint_many, load_many, load_rates, rates_on
+from .engine import RunResult, cash_returns, run_holdings, run_portfolio
 from .storage import RunMeta
 from .strategies import REGISTRY
 
 log = logging.getLogger(__name__)
 
 
-def git_commit() -> str | None:
-    """Короткий хеш текущего коммита; с '+dirty', если есть незакоммиченные изменения."""
+PACKAGE_DIR = Path(__file__).resolve().parent
+
+
+def git_commit(repo_dir: str | Path = PACKAGE_DIR) -> str | None:
+    """Короткий хеш коммита кода симулятора; с '+dirty', если есть незакоммиченные изменения.
+
+    git запускается в папке пакета, а не в текущей: иначе при запуске из другого каталога
+    записался бы коммит чужого репозитория. Вне git-репозитория возвращает None."""
     try:
         sha = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
+            cwd=repo_dir,
             capture_output=True,
             text=True,
             check=True,
@@ -28,6 +38,7 @@ def git_commit() -> str | None:
         ).stdout.strip()
         dirty = subprocess.run(
             ["git", "status", "--porcelain"],
+            cwd=repo_dir,
             capture_output=True,
             text=True,
             check=True,
@@ -46,6 +57,19 @@ def strategy_weights(sc: StrategyConfig, config: Config) -> dict[str, float]:
     return {ticker: weight / total for ticker, weight in sc.portfolio.items()}
 
 
+def _cash_rates(
+    config: Config, index: pd.DatetimeIndex, refresh: bool
+) -> tuple[pd.Series | None, PriceData | None]:
+    """Годовая ставка на деньги по дням и, для T-bills, загруженный ряд ставки."""
+    rate = config.run.cash_rate
+    if rate == TBILL:
+        loaded = load_rates(config.data, refresh=refresh)
+        return rates_on(index, loaded.df), loaded
+    if rate:
+        return pd.Series(float(rate), index=index, name="cash_rate"), None
+    return None, None
+
+
 def execute(config: Config, refresh: bool = False) -> tuple[RunMeta, list[RunResult]]:
     mine = config.my_portfolio
     positions = mine.positions if mine else []
@@ -53,16 +77,28 @@ def execute(config: Config, refresh: bool = False) -> tuple[RunMeta, list[RunRes
     loaded = load_many(config.data, tickers, refresh=refresh)
     # Все стратегии считаются на одном и том же периоде, иначе их нельзя сравнивать
     frames = align({t: p.df for t, p in loaded.items()})
-    fp = fingerprint_many(frames)
+    index = frames[tickers[0]].index
+    rates, rate_data = _cash_rates(config, index, refresh)
+    risk_free = cash_returns(index, rates)
+    # Ставка тоже входит в отпечаток данных: с другой ставкой результат другой
+    fp = fingerprint_many(frames if rate_data is None else {**frames, RATE_TICKER: rate_data.df})
+    # Бета и альфа считаются к бумаге из [data], если она есть в прогоне
+    bench = config.data.ticker
+    benchmark = frames[bench]["Close"].pct_change() if bench in frames else None
     broker = Broker(
         commission=config.broker.commission,
         slippage=config.broker.slippage,
         min_change=config.broker.min_change,
+        whole_shares=config.broker.whole_shares,
     )
 
     results = []
     if mine:
-        results.append(run_holdings(frames, mine.positions, mine.name))
+        results.append(
+            run_holdings(
+                frames, mine.positions, mine.name, risk_free=risk_free, benchmark=benchmark
+            )
+        )
     for sc in config.strategies:
         weights = strategy_weights(sc, config)
         strategy = REGISTRY[sc.type](**sc.params)
@@ -75,6 +111,8 @@ def execute(config: Config, refresh: bool = False) -> tuple[RunMeta, list[RunRes
                 config.run.cash,
                 broker,
                 sc.rebalance,
+                risk_free=risk_free,
+                benchmark=benchmark,
             )
         )
 
@@ -86,7 +124,9 @@ def execute(config: Config, refresh: bool = False) -> tuple[RunMeta, list[RunRes
         data_end=str(fp["end"]),
         data_rows=int(fp["rows"]),
         data_hash=str(fp["hash"]),
-        data_fetched_at=min(p.fetched_at for p in loaded.values()),
+        data_fetched_at=min(
+            p.fetched_at for p in [*loaded.values(), *([rate_data] if rate_data else [])]
+        ),
         last_prices={t: float(frames[t]["Close"].iloc[-1]) for t in tickers},
     )
     return meta, results

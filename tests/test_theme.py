@@ -21,8 +21,8 @@ def test_css_rules_use_known_variables():
     """Каждая var(--имя) где-то определена: опечатка в имени тихо отключает стиль."""
     css = strip_comments(CSS)
     defined = set(re.findall(r"(--[\w-]+)\s*:", css))
-    # --c задаёт сам элемент (style="--c-light:...") или правило выше
-    defined |= {"--c-light", "--c-dark"}
+    # Эти задаёт сам элемент в style: цвета линии, насыщенность ячейки по годам, цвет строки
+    defined |= {"--c-light", "--c-dark", "--heat", "--row-c"}
     used = set(re.findall(r"var\((--[\w-]+)", css))
     assert not used - defined, f"не определены: {sorted(used - defined)}"
 

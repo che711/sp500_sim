@@ -33,11 +33,10 @@
 
 {% else %}
 <div class="card table-card">
-  <table class="data">
+  <table class="data compact">
     <thead>
-      <tr><th>№</th><th>Тикер</th><th>Стратегия</th><th class="num">Итог, $</th>
-          <th class="num">Доходность</th><th class="num">В год</th><th class="num">Просадка</th>
-          <th class="num">Sharpe</th><th class="num">Сделок</th></tr>
+      <tr><th>№</th><th>Тикер</th><th>Стратегия</th>
+          {% for key, label in columns %}<th class="num">{{ label }}</th>{% endfor %}</tr>
     </thead>
     <tbody>
       {% for r in rows %}
@@ -45,12 +44,9 @@
         <td><a href="/runs/{{ r.run_id }}"><strong>№{{ r.run_id }}</strong></a></td>
         <td>{{ r.ticker }}</td>
         <td class="wrap">{{ r.strategy }}</td>
-        <td class="num {{ 'best' if best.get('final_value') == r.final_value }}">{{ r.final_value | money }}</td>
-        <td class="num {{ 'best' if best.get('total_return') == r.total_return }}">{{ r.total_return | pct }}</td>
-        <td class="num {{ 'best' if best.get('cagr') == r.cagr }}">{{ r.cagr | pct }}</td>
-        <td class="num {{ 'best' if best.get('max_drawdown') == r.max_drawdown }}">{{ r.max_drawdown | pct }}</td>
-        <td class="num {{ 'best' if best.get('sharpe') == r.sharpe }}">{{ "%.2f" | format(r.sharpe) }}</td>
-        <td class="num">{{ r.n_trades }}</td>
+        {% for key, _ in columns %}
+        <td class="num {{ 'best' if key in best and best[key] == r[key] }}">{{ r[key] | metric(key) }}</td>
+        {% endfor %}
       </tr>
       {% endfor %}
     </tbody>
@@ -62,7 +58,7 @@
 <div class="alert alert-info">Настройки, код и данные у этих прогонов совпадают.</div>
 {% else %}
 <div class="card table-card">
-  <table class="data">
+  <table class="data compact">
     <thead>
       <tr><th>Параметр</th>{% for i in ids %}<th>№{{ i }}</th>{% endfor %}</tr>
     </thead>

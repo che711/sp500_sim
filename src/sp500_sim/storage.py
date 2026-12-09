@@ -14,8 +14,9 @@ import pandas as pd
 from .config import series_names
 from .engine import TRADE_COLUMNS, RunResult
 from .errors import SimError
+from .metrics import LABELS
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 STATUS_RUNNING = "running"
 STATUS_DONE = "done"
@@ -57,6 +58,7 @@ CREATE TABLE IF NOT EXISTS results (
     max_drawdown  REAL NOT NULL,
     sharpe        REAL NOT NULL,
     n_trades      INTEGER NOT NULL,
+    metrics_json  TEXT,
     PRIMARY KEY (run_id, strategy)
 );
 CREATE TABLE IF NOT EXISTS equity (
@@ -119,6 +121,15 @@ UPDATE trades SET ticker = COALESCE(
 MIGRATION_3_TO_4 = "ALTER TABLE runs ADD COLUMN last_prices TEXT;"
 
 
+# Версия 4 -> 5: все метрики стратегии сохраняются целиком (JSON). Часть из них (Sharpe сверх
+# ставки, бета, доля в рынке) по одной кривой капитала потом не пересчитать. У старых прогонов
+# колонка пустая: их метрики считаются по кривой капитала, как раньше.
+MIGRATION_4_TO_5 = "ALTER TABLE results ADD COLUMN metrics_json TEXT;"
+
+# Метрики с отдельными колонками в таблице results, остальные есть только в metrics_json
+METRIC_COLUMNS = ["final_value", "total_return", "cagr", "max_drawdown", "sharpe", "n_trades"]
+
+
 @dataclass(frozen=True)
 class RunMeta:
     """Что нужно знать, чтобы воспроизвести прогон: когда, на каком коде и на каких данных."""
@@ -166,6 +177,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.executescript("BEGIN;" + MIGRATION_2_TO_3 + "COMMIT;")
         if version < 4 and not _has_column(conn, "runs", "last_prices"):
             conn.executescript("BEGIN;" + MIGRATION_3_TO_4 + "COMMIT;")
+        if version < 5 and not _has_column(conn, "results", "metrics_json"):
+            conn.executescript("BEGIN;" + MIGRATION_4_TO_5 + "COMMIT;")
     conn.executescript(SCHEMA)
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
@@ -191,18 +204,11 @@ def _now() -> str:
 def _write_results(conn: sqlite3.Connection, run_id: int, results: list[RunResult]) -> None:
     for r in results:
         m = r.metrics
+        columns = ", ".join(METRIC_COLUMNS)
         conn.execute(
-            "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                run_id,
-                r.name,
-                m["final_value"],
-                m["total_return"],
-                m["cagr"],
-                m["max_drawdown"],
-                m["sharpe"],
-                int(m["n_trades"]),
-            ),
+            f"INSERT INTO results (run_id, strategy, {columns}, metrics_json)"
+            f" VALUES (?, ?, {', '.join('?' * len(METRIC_COLUMNS))}, ?)",
+            (run_id, r.name, *(m[k] for k in METRIC_COLUMNS), json.dumps(m)),
         )
         conn.executemany(
             "INSERT INTO equity VALUES (?, ?, ?, ?)",
@@ -352,23 +358,38 @@ def _require_done(run_id: int, meta: dict[str, Any]) -> None:
         raise RunNotFinishedError(f"Прогон №{run_id} завершился ошибкой: {meta['error']}")
 
 
+def _expand_metrics(row: dict[str, Any]) -> dict[str, Any]:
+    """Строка results: колонки метрик плюс остальные метрики из metrics_json.
+    У прогонов, сохранённых до появления metrics_json, новых метрик нет (None)."""
+    row = dict(row)
+    saved = json.loads(row.pop("metrics_json") or "{}")
+    for key in LABELS:
+        row.setdefault(key, saved.get(key))
+    return row
+
+
 def load_results(conn: sqlite3.Connection, run_id: int) -> list[dict[str, Any]]:
     """Метрики стратегий прогона (без кривой капитала и сделок)."""
     meta, _ = load_meta(conn, run_id)
     _require_done(run_id, meta)
     cur = conn.execute(
-        "SELECT strategy, final_value, total_return, cagr, max_drawdown, sharpe, n_trades"
+        f"SELECT strategy, {', '.join(METRIC_COLUMNS)}, metrics_json"
         " FROM results WHERE run_id = ? ORDER BY rowid",
         (run_id,),
     )
     names = [c[0] for c in cur.description]
-    return [dict(zip(names, row, strict=True)) for row in cur.fetchall()]
+    return [_expand_metrics(dict(zip(names, row, strict=True))) for row in cur.fetchall()]
 
 
 def load_run(conn: sqlite3.Connection, run_id: int) -> StoredRun:
     meta, config = load_meta(conn, run_id)
     _require_done(run_id, meta)
     start_cash = float(config["run"]["cash"])
+    saved = dict(
+        conn.execute(
+            "SELECT strategy, metrics_json FROM results WHERE run_id = ?", (run_id,)
+        ).fetchall()
+    )
     results = []
     for name in series_names(config):
         eq = pd.read_sql_query(
@@ -390,6 +411,7 @@ def load_run(conn: sqlite3.Connection, run_id: int) -> StoredRun:
                 equity=pd.Series(eq["value"].to_numpy(), index=pd.DatetimeIndex(eq["date"])),
                 trades=trades[TRADE_COLUMNS],
                 start_cash=start_cash,
+                saved_metrics=json.loads(saved[name]) if saved.get(name) else None,
             )
         )
     return StoredRun(run_id=run_id, meta=meta, config=config, results=results)
@@ -401,11 +423,13 @@ def metrics_table(conn: sqlite3.Connection, run_ids: list[int]) -> pd.DataFrame:
         meta, _ = load_meta(conn, run_id)  # выбросит StorageError, если прогона нет
         _require_done(run_id, meta)
     marks = ",".join("?" * len(run_ids))
-    return pd.read_sql_query(
-        "SELECT r.id AS run_id, r.ticker, s.strategy, s.final_value, s.total_return, s.cagr,"
-        " s.max_drawdown, s.sharpe, s.n_trades"
+    columns = ", ".join(f"s.{c}" for c in METRIC_COLUMNS)
+    cur = conn.execute(
+        f"SELECT r.id AS run_id, r.ticker, s.strategy, {columns}, s.metrics_json"
         " FROM results s JOIN runs r ON r.id = s.run_id"
         f" WHERE s.run_id IN ({marks}) ORDER BY s.run_id, s.rowid",
-        conn,
-        params=run_ids,
+        run_ids,
     )
+    names = [c[0] for c in cur.description]
+    rows = [_expand_metrics(dict(zip(names, row, strict=True))) for row in cur.fetchall()]
+    return pd.DataFrame(rows, columns=["run_id", "ticker", "strategy", *LABELS])
