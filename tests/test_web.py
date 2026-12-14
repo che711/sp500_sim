@@ -47,6 +47,13 @@ def test_index_is_prefilled_from_config(web):
     assert "Тренд SMA-50" in page.text
 
 
+def test_submit_button_is_reset_when_page_returns_from_history(web):
+    # После «Назад» браузер показывает страницу из кэша с выключенной кнопкой «Запускаю…»
+    page = web.get("/").text
+    script = page[page.index('addEventListener("pageshow"') :]
+    assert "button.disabled = false" in script[:400]
+
+
 def test_form_shows_readable_strategy_names(web):
     page = web.get("/").text
     assert '<option value="sma_trend" selected>Тренд по средней</option>' in page
