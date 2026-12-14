@@ -41,7 +41,13 @@ def cmd_run(args: argparse.Namespace) -> int:
         name = f"run_{outcome.run_id}.html" if outcome.run_id else "run_unsaved.html"
         path = out_dir / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        page = build_html(outcome.results, outcome.meta.__dict__, config.to_dict(), outcome.run_id)
+        page = build_html(
+            outcome.results,
+            outcome.meta.__dict__,
+            config.to_dict(),
+            outcome.run_id,
+            outcome.market,
+        )
         path.write_text(page, "utf-8")
         print(f"Отчёт: {path}")
     return 0
@@ -115,7 +121,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         run = storage.load_run(conn, args.id)
     path = Path(args.output) if args.output else Path(args.dir) / f"run_{args.id}.html"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(build_html(run.results, run.meta, run.config, run.run_id), "utf-8")
+    path.write_text(build_html(run.results, run.meta, run.config, run.run_id, run.market), "utf-8")
     print(f"Отчёт: {path}")
     return 0
 

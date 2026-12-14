@@ -10,6 +10,7 @@ from pathlib import Path
 from . import storage
 from .config import Config, needed_tickers
 from .engine import RunResult
+from .market import Market
 from .runner import execute
 from .storage import RunMeta
 
@@ -21,6 +22,7 @@ class Outcome:
     run_id: int | None  # None, если прогон не сохранялся
     meta: RunMeta
     results: list[RunResult]
+    market: Market  # цены закрытия бумаг прогона, первой - эталон рынка
 
 
 def run_and_save(
@@ -36,16 +38,16 @@ def run_and_save(
     existing_run_id - номер прогона, заведённого заранее через storage.create_run
     (так делает сайт, чтобы сразу показать статус «идёт»). Без него прогон
     создаётся сразу готовым."""
-    meta, results = execute(config, refresh=refresh)
+    meta, results, market = execute(config, refresh=refresh)
     run_id = existing_run_id
     if save:
         with closing(storage.connect(db_path)) as conn:
             if existing_run_id is None:
-                run_id = storage.save_run(conn, meta, config.to_dict(), results)
+                run_id = storage.save_run(conn, meta, config.to_dict(), results, market)
             else:
-                storage.finish_run(conn, existing_run_id, meta, results)
+                storage.finish_run(conn, existing_run_id, meta, results, market)
         log.info("Прогон №%s сохранён", run_id)
-    return Outcome(run_id=run_id, meta=meta, results=results)
+    return Outcome(run_id=run_id, meta=meta, results=results, market=market)
 
 
 def start_run(config: Config, db_path: str | Path) -> int:

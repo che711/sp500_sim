@@ -233,7 +233,7 @@
     var legend = el(doc, "div", { "class": "chart-legend" });
     this.legendButtons = model.series.map(function (series, index) {
       var button = el(doc, "button", { type: "button", "class": "legend-item", "data-series": String(index) });
-      button.appendChild(el(doc, "span", { "class": "swatch", style: colorStyle(series) }));
+      button.appendChild(el(doc, "span", { "class": series.market ? "swatch dashed" : "swatch", style: colorStyle(series) }));
       button.appendChild(el(doc, "span", { text: series.name }));
       button.addEventListener("click", function () {
         self.state.toggle(index);
@@ -374,11 +374,12 @@
     }
     visible.forEach(function (v) {
       var d = pathOf(v.ys);
-      if (!isEquity) {
+      if (!isEquity && !v.series.market) {  // у линии рынка заливки нет: она для сравнения
         svg.appendChild(el(doc, "path", { "class": "series-area", style: colorStyle(v.series),
           d: d + "L" + sx(d1).toFixed(1) + " " + sy(0).toFixed(1) + "L" + sx(d0).toFixed(1) + " " + sy(0).toFixed(1) + "Z" }, true));
       }
-      svg.appendChild(el(doc, "path", { "class": "series-line", style: colorStyle(v.series), d: d }, true));
+      svg.appendChild(el(doc, "path", { "class": v.series.market ? "series-line market-line" : "series-line",
+        style: colorStyle(v.series), d: d }, true));
     });
     if (costLevel !== null) {
       var yc = sy(costLevel);

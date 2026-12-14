@@ -194,9 +194,9 @@ def _with_tbill(project, prices, rate=4.0):
 
 
 def test_tbill_run_uses_cached_rates_and_changes_fingerprint(project, prices):
-    plain_meta, plain = execute(load_config("config.toml"))
+    plain_meta, plain, _ = execute(load_config("config.toml"))
     _with_tbill(project, prices)
-    meta, results = execute(load_config("config.toml"))
+    meta, results, _ = execute(load_config("config.toml"))
     assert meta.data_hash != plain_meta.data_hash  # ставка входит в отпечаток данных
     assert meta.ticker == plain_meta.ticker  # но не в список бумаг
     sma = results[1]
@@ -208,7 +208,7 @@ def test_tbill_run_uses_cached_rates_and_changes_fingerprint(project, prices):
 
 def test_metrics_survive_saving(project, prices):
     _with_tbill(project, prices)
-    meta, results = execute(load_config("config.toml"))
+    meta, results, _ = execute(load_config("config.toml"))
     config = load_config("config.toml").to_dict()
     with storage.connect("results/results.db") as conn:
         run_id = storage.save_run(conn, meta, config, results)

@@ -311,7 +311,8 @@ def test_run_page_embeds_report_in_the_site_theme(web):
     web.post("/runs", data=FORM)
     page = web.get("/runs/1").text
     assert page.count('id="theme-toggle"') == 1  # переключатель один, не два
-    assert page.count('<div class="kpi tile-') == 2
+    assert len(re.findall(r'<div class="kpi tile-\d', page)) == 2  # две стратегии
+    assert page.count('<div class="kpi tile-market">') == 1  # и сам рынок
     assert "Повторить с этими настройками" in page
 
 

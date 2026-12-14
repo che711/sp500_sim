@@ -14,9 +14,10 @@ import pandas as pd
 from .config import series_names
 from .engine import TRADE_COLUMNS, RunResult
 from .errors import SimError
+from .market import Market
 from .metrics import LABELS
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 STATUS_RUNNING = "running"
 STATUS_DONE = "done"
@@ -79,6 +80,14 @@ CREATE TABLE IF NOT EXISTS trades (
     ticker    TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS trades_by_run ON trades (run_id, strategy);
+CREATE TABLE IF NOT EXISTS prices (
+    run_id    INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    position  INTEGER NOT NULL,
+    ticker    TEXT NOT NULL,
+    date      TEXT NOT NULL,
+    close     REAL NOT NULL,
+    PRIMARY KEY (run_id, ticker, date)
+) WITHOUT ROWID;
 """
 
 # Версия 1 -> 2: в runs появились status и error, а данные о ценах стали необязательными.
@@ -126,6 +135,9 @@ MIGRATION_3_TO_4 = "ALTER TABLE runs ADD COLUMN last_prices TEXT;"
 # колонка пустая: их метрики считаются по кривой капитала, как раньше.
 MIGRATION_4_TO_5 = "ALTER TABLE results ADD COLUMN metrics_json TEXT;"
 
+# Версия 5 -> 6: цены закрытия бумаг прогона (таблица prices), для раздела «Рынок» в отчёте.
+# Таблица новая, её создаёт SCHEMA; у старых прогонов цен нет, и раздела у них нет.
+
 # Метрики с отдельными колонками в таблице results, остальные есть только в metrics_json
 METRIC_COLUMNS = ["final_value", "total_return", "cagr", "max_drawdown", "sharpe", "n_trades"]
 
@@ -151,6 +163,7 @@ class StoredRun:
     meta: dict[str, Any]
     config: dict[str, Any]
     results: list[RunResult]
+    market: Market  # пусто у прогонов, сохранённых до версии 6
 
 
 def _has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
@@ -233,6 +246,32 @@ def _write_results(conn: sqlite3.Connection, run_id: int, results: list[RunResul
         )
 
 
+def _write_market(conn: sqlite3.Connection, run_id: int, market: Market | None) -> None:
+    for position, (ticker, close) in enumerate((market or {}).items()):
+        conn.executemany(
+            "INSERT INTO prices VALUES (?, ?, ?, ?, ?)",
+            (
+                (run_id, position, ticker, day.strftime("%Y-%m-%d"), float(v))
+                for day, v in close.items()
+            ),
+        )
+
+
+def _load_market(conn: sqlite3.Connection, run_id: int) -> Market:
+    df = pd.read_sql_query(
+        "SELECT position, ticker, date, close FROM prices WHERE run_id = ? ORDER BY position, date",
+        conn,
+        params=(run_id,),
+        parse_dates=["date"],
+    )
+    return {
+        str(ticker): pd.Series(
+            group["close"].to_numpy(), index=pd.DatetimeIndex(group["date"]), name=str(ticker)
+        )
+        for ticker, group in df.groupby("ticker", sort=False)
+    }
+
+
 def _prices_json(prices: dict[str, float] | None) -> str | None:
     return json.dumps(prices, sort_keys=True) if prices else None
 
@@ -242,7 +281,11 @@ def _dumps(config: dict[str, Any]) -> str:
 
 
 def save_run(
-    conn: sqlite3.Connection, meta: RunMeta, config: dict[str, Any], results: list[RunResult]
+    conn: sqlite3.Connection,
+    meta: RunMeta,
+    config: dict[str, Any],
+    results: list[RunResult],
+    market: Market | None = None,
 ) -> int:
     """Сохраняет готовый прогон целиком одной транзакцией. Возвращает его номер."""
     with conn:
@@ -266,6 +309,7 @@ def save_run(
         )
         run_id = int(cur.lastrowid or 0)
         _write_results(conn, run_id, results)
+        _write_market(conn, run_id, market)
     return run_id
 
 
@@ -280,7 +324,11 @@ def create_run(conn: sqlite3.Connection, config: dict[str, Any], ticker: str) ->
 
 
 def finish_run(
-    conn: sqlite3.Connection, run_id: int, meta: RunMeta, results: list[RunResult]
+    conn: sqlite3.Connection,
+    run_id: int,
+    meta: RunMeta,
+    results: list[RunResult],
+    market: Market | None = None,
 ) -> None:
     with conn:
         cur = conn.execute(
@@ -304,6 +352,7 @@ def finish_run(
         if cur.rowcount != 1:
             raise StorageError(f"Прогон №{run_id} не ждёт результатов")
         _write_results(conn, run_id, results)
+        _write_market(conn, run_id, market)
 
 
 def fail_run(conn: sqlite3.Connection, run_id: int, message: str) -> None:
@@ -414,7 +463,13 @@ def load_run(conn: sqlite3.Connection, run_id: int) -> StoredRun:
                 saved_metrics=json.loads(saved[name]) if saved.get(name) else None,
             )
         )
-    return StoredRun(run_id=run_id, meta=meta, config=config, results=results)
+    return StoredRun(
+        run_id=run_id,
+        meta=meta,
+        config=config,
+        results=results,
+        market=_load_market(conn, run_id),
+    )
 
 
 def metrics_table(conn: sqlite3.Connection, run_ids: list[int]) -> pd.DataFrame:

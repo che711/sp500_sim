@@ -11,8 +11,19 @@ import pandas as pd
 
 from .broker import Broker
 from .config import TBILL, Config, StrategyConfig, needed_tickers
-from .data import RATE_TICKER, PriceData, align, fingerprint_many, load_many, load_rates, rates_on
+from .data import (
+    RATE_TICKER,
+    DataError,
+    PriceData,
+    align,
+    fingerprint_many,
+    load_many,
+    load_prices,
+    load_rates,
+    rates_on,
+)
 from .engine import RunResult, cash_returns, run_holdings, run_portfolio
+from .market import Market
 from .storage import RunMeta
 from .strategies import REGISTRY
 
@@ -70,7 +81,32 @@ def _cash_rates(
     return None, None
 
 
-def execute(config: Config, refresh: bool = False) -> tuple[RunMeta, list[RunResult]]:
+def _benchmark(
+    config: Config, frames: dict[str, pd.DataFrame], index: pd.DatetimeIndex, refresh: bool
+) -> PriceData | None:
+    """Бумага из [data] как эталон рынка, если её не торгует ни одна стратегия.
+
+    Её дни подгоняются к дням прогона (пропуск - последняя известная цена), чтобы она не
+    сжимала период стратегий. Если цен нет или они начинаются позже прогона, эталона нет:
+    прогон из-за этого не останавливается."""
+    bench = config.data.ticker
+    if bench in frames:
+        return None
+    try:
+        loaded = load_prices(config.data, refresh=refresh)
+    except (DataError, OSError) as exc:
+        log.warning("Эталон %s не загружен, раздел «Рынок» будет без него: %s", bench, exc)
+        return None
+    df = loaded.df.reindex(index.union(loaded.df.index)).ffill().reindex(index)
+    if df["Close"].isna().any():
+        log.warning("У %s нет цен с начала периода %s, эталона не будет", bench, index[0].date())
+        return None
+    return PriceData(df=df, fetched_at=loaded.fetched_at, source=loaded.source)
+
+
+def execute(config: Config, refresh: bool = False) -> tuple[RunMeta, list[RunResult], Market]:
+    """Прогон целиком. Возвращает описание прогона, результаты (сначала «Мой портфель», потом
+    стратегии) и цены закрытия бумаг: первой идёт эталон рынка из [data], если он есть."""
     mine = config.my_portfolio
     positions = mine.positions if mine else []
     tickers = needed_tickers(config.data, config.strategies, positions)
@@ -80,11 +116,22 @@ def execute(config: Config, refresh: bool = False) -> tuple[RunMeta, list[RunRes
     index = frames[tickers[0]].index
     rates, rate_data = _cash_rates(config, index, refresh)
     risk_free = cash_returns(index, rates)
-    # Ставка тоже входит в отпечаток данных: с другой ставкой результат другой
-    fp = fingerprint_many(frames if rate_data is None else {**frames, RATE_TICKER: rate_data.df})
-    # Бета и альфа считаются к бумаге из [data], если она есть в прогоне
     bench = config.data.ticker
-    benchmark = frames[bench]["Close"].pct_change() if bench in frames else None
+    extra = _benchmark(config, frames, index, refresh)
+    # Ставка и эталон тоже входят в отпечаток данных: от них зависят проценты, бета и альфа
+    printed = dict(frames)
+    if extra is not None:
+        printed[bench] = extra.df
+    if rate_data is not None:
+        printed[RATE_TICKER] = rate_data.df
+    fp = fingerprint_many(printed)
+    market: Market = {t: df["Close"].rename(t) for t, df in frames.items()}
+    if extra is not None:
+        market[bench] = extra.df["Close"].rename(bench)
+    if bench in market:  # эталон первым
+        market = {bench: market[bench], **{t: c for t, c in market.items() if t != bench}}
+    # Бета и альфа считаются к бумаге из [data]
+    benchmark = market[bench].pct_change() if bench in market else None
     broker = Broker(
         commission=config.broker.commission,
         slippage=config.broker.slippage,
@@ -125,8 +172,8 @@ def execute(config: Config, refresh: bool = False) -> tuple[RunMeta, list[RunRes
         data_rows=int(fp["rows"]),
         data_hash=str(fp["hash"]),
         data_fetched_at=min(
-            p.fetched_at for p in [*loaded.values(), *([rate_data] if rate_data else [])]
+            p.fetched_at for p in [*loaded.values(), *(x for x in (rate_data, extra) if x)]
         ),
         last_prices={t: float(frames[t]["Close"].iloc[-1]) for t in tickers},
     )
-    return meta, results
+    return meta, results, market

@@ -294,6 +294,8 @@ details > .scroll { margin-bottom: .9rem; }
 .tile-3 { background: linear-gradient(135deg, #e8a050 0%, #f1d460 100%); }
 .tile-4 { background: linear-gradient(135deg, #4cbf90 0%, #8fe0b4 100%); }
 .tile-5 { background: linear-gradient(135deg, #e06a6a 0%, #f0956a 100%); }
+/* Плитка рынка нейтральная: это не стратегия, а эталон для сравнения */
+.tile-market { background: linear-gradient(135deg, #4f4b78 0%, #7d79a6 100%); }
 .kpi-name { font-size: .78rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
             opacity: .95; }
 .kpi-value { display: flex; align-items: baseline; gap: .3rem; margin: .5rem 0 .2rem; }
@@ -401,6 +403,7 @@ details > .scroll { margin-bottom: .9rem; }
 .chart .axis-label { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .series-line { fill: none; stroke: var(--c); stroke-width: 1.9; stroke-linejoin: round; stroke-linecap: round; }
 .series-line.cost-line { stroke-dasharray: 6 4; stroke-width: 1.4; opacity: .9; }
+.series-line.market-line { stroke-dasharray: 5 4; stroke-width: 1.5; }
 .series-area { fill: var(--c); opacity: .12; stroke: none; }
 .hover-line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
 .hover-dot { fill: var(--c); stroke: var(--surface-solid); stroke-width: 2; }
