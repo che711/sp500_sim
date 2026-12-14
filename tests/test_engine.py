@@ -1,3 +1,4 @@
+import pandas as pd
 import pytest
 
 from sp500_sim.broker import Broker
@@ -68,3 +69,77 @@ def test_invalid_target_is_rejected(prices, bad):
 
     with pytest.raises(EngineError):
         run_strategy(prices, Bad(), "bad", 10_000, FREE)
+
+
+class Slow:
+    """Обёртка без targets(): движок спрашивает target() каждый день."""
+
+    def __init__(self, strategy):
+        self.target = strategy.target
+
+
+@pytest.mark.parametrize("strategy", [BuyAndHold(), SmaTrend(2), SmaTrend(50), SmaTrend(200)])
+def test_fast_targets_match_daily_target(prices, strategy):
+    fast = strategy.targets(prices).to_numpy()
+    daily = [strategy.target(prices.iloc[: i + 1]) for i in range(len(prices))]
+    assert list(fast) == daily
+
+
+def test_fast_and_slow_runs_are_identical(prices):
+    costly = Broker(commission=0.001, slippage=0.001, min_change=0.01)
+    fast = run_strategy(prices, SmaTrend(50), "s", 10_000, costly)
+    slow = run_strategy(prices, Slow(SmaTrend(50)), "s", 10_000, costly)
+    assert fast.equity.equals(slow.equity)
+    assert fast.trades.equals(slow.trades)
+
+
+class Fast:
+    """Стратегия с targets(), которая считает доли функцией fn(close)."""
+
+    def __init__(self, fn):
+        self.fn = fn
+
+    def targets(self, hist):
+        return self.fn(hist["Close"])
+
+    def target(self, hist):
+        return float(self.targets(hist).iloc[-1])
+
+
+def test_targets_peeking_into_future_is_rejected(prices):
+    # Завтрашняя цена выше сегодняшней: покупаем. Это подглядывание
+    tomorrow = Fast(lambda close: (close.shift(-1) > close).astype(float))
+    with pytest.raises(EngineError, match="заглядывает в будущее"):
+        run_strategy(prices, tomorrow, "t", 10_000, FREE)
+
+
+def test_targets_using_whole_history_is_rejected(prices):
+    # Выше средней за весь период, включая будущее
+    whole = Fast(lambda close: (close > close.mean()).astype(float))
+    with pytest.raises(EngineError, match="заглядывает в будущее"):
+        run_strategy(prices, whole, "w", 10_000, FREE)
+
+
+def test_targets_must_agree_with_target(prices):
+    class Disagree:
+        def targets(self, hist):
+            return pd.Series(1.0, index=hist.index)
+
+        def target(self, hist):
+            return 0.0
+
+    with pytest.raises(EngineError, match="должны совпадать"):
+        run_strategy(prices, Disagree(), "d", 10_000, FREE)
+
+
+@pytest.mark.parametrize(
+    "fn, message",
+    [
+        (lambda close: close * 0 + 1.5, "вне диапазона"),
+        (lambda close: close.iloc[1:] * 0, "значений"),
+        (lambda close: ["много"] * len(close), "не числа"),
+    ],
+)
+def test_invalid_targets_are_rejected(prices, fn, message):
+    with pytest.raises(EngineError, match=message):
+        run_strategy(prices, Fast(fn), "bad", 10_000, FREE)

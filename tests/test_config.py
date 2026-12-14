@@ -239,3 +239,15 @@ def test_needed_tickers_uses_data_ticker_only_for_strategies_without_portfolio()
         }
     )
     assert needed_tickers(portfolios_only.data, portfolios_only.strategies) == ["AAPL"]
+
+
+def test_strategy_without_name_gets_readable_default():
+    raw = {
+        "strategies": [
+            {"type": "buy_and_hold"},
+            {"type": "sma_trend"},
+            {"type": "sma_trend", "n": 50},
+        ]
+    }
+    names = [s.name for s in parse_config(raw).strategies]
+    assert names == ["Купить и держать", "Тренд SMA-200", "Тренд SMA-50"]

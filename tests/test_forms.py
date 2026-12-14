@@ -160,6 +160,8 @@ def test_catalog_lists_strategies_with_default_params():
     assert catalog["sma_trend"]["params"] == "n=200"
     assert catalog["buy_and_hold"]["params"] == "без параметров"
     assert catalog["buy_and_hold"]["doc"]
+    assert catalog["buy_and_hold"]["title"] == "Купить и держать"
+    assert catalog["sma_trend"]["name"] == "Тренд SMA-200"
 
 
 def test_stored_config_can_be_read_back():

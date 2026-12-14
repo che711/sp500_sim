@@ -25,25 +25,26 @@
 {% endmacro %}
 
 {% macro strategy_row(row, error="") %}
+{% set current = (catalog | selectattr("type", "equalto", row.type) | first) or catalog[0] %}
 <div class="srow" style="--row-c: {{ row.color or '#7d6fe0' }}">
   <div class="srow-main">
     <select name="strategy_type" aria-label="Стратегия">
       {% for s in catalog %}
-      <option value="{{ s.type }}" {% if s.type == row.type %}selected{% endif %}>{{ s.type }}</option>
+      <option value="{{ s.type }}" {% if s.type == current.type %}selected{% endif %}>{{ s.title }}</option>
       {% endfor %}
     </select>
-    <input type="text" name="strategy_name" value="{{ row.name }}" placeholder="Название (необязательно)"
-           aria-label="Название">
+    <input type="text" name="strategy_name" value="{{ row.name }}" placeholder="{{ current.name }}"
+           aria-label="Название (необязательно)" title="Название в отчёте. Пусто: {{ current.name }}">
     <input type="color" class="color-input" name="strategy_color" value="{{ row.color or '#7d6fe0' }}"
            title="Цвет линии и плитки" aria-label="Цвет">
     <button type="button" class="btn remove" title="Убрать стратегию" aria-label="Убрать">×</button>
   </div>
   <div class="srow-extra">
-    <input type="text" name="strategy_params" value="{{ row.params }}" placeholder="Параметры: n=200"
-           aria-label="Параметры" {% if error %}class="invalid"{% endif %}>
+    <input type="text" name="strategy_params" value="{{ row.params }}" placeholder="{{ current.params }}"
+           aria-label="Параметры" title="Параметры через запятую, по умолчанию: {{ current.params }}" {% if error %}class="invalid"{% endif %}>
     <input type="text" name="strategy_portfolio" value="{{ row.portfolio }}"
-           placeholder="Портфель: AAPL 40, MSFT 60 (пусто: тикер из «Данные»)"
-           title="Тикеры с весами в процентах. Без весов бумаги берутся поровну."
+           placeholder="Портфель: AAPL, MSFT"
+           title="Тикеры с весами в процентах. Без весов бумаги берутся поровну. Пусто: тикер из «Данные»."
            aria-label="Портфель">
     <select name="strategy_rebalance" aria-label="Ребалансировка" title="Как часто возвращать веса к целевым">
       {% for key, label in rebalance_modes.items() %}
@@ -165,7 +166,8 @@
       <p class="hint">До {{ max_strategies }}. Параметры пишутся через запятую: <code>n=200</code>.
         Цвет задаёт линию на графиках и плитку в отчёте.
         В поле «Портфель» можно собрать свои бумаги: <code>AAPL 40, MSFT 30, SPY 30</code>
-        (проценты, в сумме 100) или просто <code>AAPL, MSFT, SPY</code> (поровну).</p>
+        (проценты, в сумме 100) или просто <code>AAPL, MSFT, SPY</code> (поровну). Пустое поле:
+        торгуется тикер из раздела «Данные». Пустое название: подставится то, что видно серым.</p>
       <div id="rows">
         {% for row in v.strategies %}
         {{ strategy_row(row, errors.get("strategy." ~ loop.index0, "")) }}
@@ -178,8 +180,8 @@
         <h3>Доступные стратегии</h3>
         {% for s in catalog %}
         <div class="catalog-item">
-          <code>{{ s.type }}</code><span>{{ s.doc }}</span>
-          <span class="muted">Параметры: {{ s.params }}</span>
+          <strong>{{ s.title }}</strong><span>{{ s.doc }}</span>
+          <span class="muted">В config.toml: <code>type = "{{ s.type }}"</code>. Параметры: {{ s.params }}</span>
         </div>
         {% endfor %}
       </div>
@@ -267,6 +269,20 @@
   const template = $("row-template");
   const maxRows = {{ max_strategies }};
   const palette = {{ palette | tojson }};
+  const catalog = Object.fromEntries({{ catalog | tojson }}.map((s) => [s.type, s]));
+
+  // Подсказки в строке повторяют выбранную стратегию: её имя по умолчанию и параметры
+  rows.addEventListener("change", (event) => {
+    if (event.target.name !== "strategy_type") return;
+    const info = catalog[event.target.value];
+    const row = event.target.closest(".srow");
+    const name = row.querySelector('[name="strategy_name"]');
+    const params = row.querySelector('[name="strategy_params"]');
+    name.placeholder = info.name;
+    name.title = `Название в отчёте. Пусто: ${info.name}`;
+    params.placeholder = info.params;
+    params.title = `Параметры через запятую, по умолчанию: ${info.params}`;
+  });
   $("add").addEventListener("click", () => {
     if (rows.children.length >= maxRows) return;
     const row = template.content.cloneNode(true);

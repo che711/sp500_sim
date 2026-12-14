@@ -47,6 +47,13 @@ def test_index_is_prefilled_from_config(web):
     assert "Тренд SMA-50" in page.text
 
 
+def test_form_shows_readable_strategy_names(web):
+    page = web.get("/").text
+    assert '<option value="sma_trend" selected>Тренд по средней</option>' in page
+    assert 'placeholder="Тренд SMA-200"' in page  # имя, которое подставится, если поле пустое
+    assert 'placeholder="n=200"' in page
+
+
 def test_valid_form_creates_run_and_report(web):
     response = web.post("/runs", data=FORM)
     assert response.status_code == 303

@@ -231,7 +231,8 @@ def _table(
         if groups and n in groups:
             title, group_css = groups[n]
             body.append(
-                f'<tr class="group {group_css}"><td colspan="{len(header)}">{_esc(title)}</td></tr>'
+                f'<tr class="group {group_css}"><td colspan="{len(header)}">'
+                f"<span>{_esc(title)}</span></td></tr>"
             )
         cells = []
         for i, cell in enumerate(row):
