@@ -238,9 +238,9 @@ input[type="checkbox"] { accent-color: var(--accent); width: 1.05rem; height: 1.
 .error { color: var(--bad); font-size: .86rem; }
 .srow { display: grid; gap: .5rem; padding: .75rem; margin-bottom: .7rem;
         border: 1px solid var(--line); border-radius: 16px; background: var(--surface-2); }
-.srow-main { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr) auto auto; gap: .5rem;
+.srow-main { display: grid; grid-template-columns: 11.5rem minmax(0, 1fr) auto auto; gap: .5rem;
              align-items: start; }
-.srow-extra { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) 11rem; gap: .5rem; }
+.srow-extra { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) 11rem; gap: .5rem; }
 @media (max-width: 760px) {
   .srow-main { grid-template-columns: minmax(0, 1fr) auto auto; }
   .srow-main input[name="strategy_name"] { grid-column: 1 / -1; order: 3; }
@@ -249,15 +249,20 @@ input[type="checkbox"] { accent-color: var(--accent); width: 1.05rem; height: 1.
 .remove { width: 38px; height: 38px; padding: 0; justify-content: center; font-size: 1.1rem;
           box-shadow: none; border: 1px solid var(--line); }
 .catalog { margin-top: 1.2rem; border-top: 1px solid var(--line); padding-top: .9rem; }
-.catalog-item { display: grid; grid-template-columns: 9.5rem 1fr; gap: .1rem .8rem; padding: .35rem 0; }
+.catalog-item { display: grid; grid-template-columns: 12rem 1fr; gap: .1rem .8rem; padding: .35rem 0; }
 .catalog-item .muted { grid-column: 2; font-size: .87rem; }
+@media (max-width: 640px) {
+  .catalog-item { grid-template-columns: 1fr; }
+  .catalog-item .muted { grid-column: 1; }
+}
 .submit-bar { display: flex; align-items: center; gap: 1.2rem; flex-wrap: wrap; margin-top: 1.3rem; }
 .check { display: flex; align-items: center; gap: .5rem; color: var(--muted); cursor: pointer; }
 .submit-bar .check { color: var(--on-bg); }
 
 /* ---------- таблицы ---------- */
 table.data { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
-.table-card { padding: .4rem 0; overflow-x: auto; }
+/* Фон сплошной: на нём закреплённый первый столбец не отличается от остальных */
+.table-card { padding: .4rem 0; overflow-x: auto; background: var(--surface-solid); }
 table.data th, table.data td { padding: .65rem 1rem; text-align: left; border-bottom: 1px solid var(--line);
                                white-space: nowrap; vertical-align: top; }
 table.data td.wrap { white-space: normal; }
@@ -327,7 +332,12 @@ details > .scroll { margin-bottom: .9rem; }
 .hrow { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .8fr) minmax(0, 1.2fr) auto;
         gap: .5rem; margin-bottom: .5rem; }
 .hrow .error { grid-column: 1 / -1; margin-top: -.2rem; }
-@media (max-width: 640px) { .hrow { grid-template-columns: 1fr 1fr auto; } }
+/* Узкий экран: тикер, штуки и кнопка в первой строке, цена покупки во всю ширину под ними */
+@media (max-width: 640px) {
+  .hrow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .hrow [name="holding_price"] { grid-column: 1 / -1; order: 1; }
+  .hrow .error { order: 2; }
+}
 .holding-tools { display: flex; align-items: center; justify-content: space-between; gap: 1rem;
                  flex-wrap: wrap; margin-top: .3rem; }
 .holding-tools .check { gap: .6rem; }
@@ -602,3 +612,46 @@ table.data td.heat { font-weight: 650; }
 /* Заливка ярче, чем цвет текста --good и --bad: тёмные оттенки поверх фона выглядят серыми */
 table.data td.heat.pos { background: color-mix(in srgb, #34d399 calc(var(--heat) * 45%), transparent); }
 table.data td.heat.neg { background: color-mix(in srgb, #fb7185 calc(var(--heat) * 45%), transparent); }
+
+/* ---------- узкие экраны ---------- */
+/* Первый столбец таблицы (метрика, год, параметр) не уезжает при прокрутке вбок */
+.table-card table.data:not(.runs) :is(th, td):first-child { position: sticky; left: 0; z-index: 1; }
+.table-card table.data:not(.runs) td:first-child { background: var(--surface-solid); }
+.table-card table.data:not(.runs) th:first-child {
+  background: color-mix(in srgb, var(--c-violet) 8%, var(--surface-solid)); }
+.table-card table.data:not(.runs) tbody tr:not(.group):hover td:first-child {
+  background: linear-gradient(var(--surface-2), var(--surface-2)), var(--surface-solid); }
+/* Строка группы растянута на всю таблицу, поэтому залипает не ячейка, а её подпись */
+.table-card table.data tr.group td:first-child { position: static;
+  background: color-mix(in srgb, var(--g) 9%, var(--surface-solid)); }
+table.data tr.group td span { position: sticky; left: 1rem; }
+
+@media (max-width: 640px) {
+  /* Верхняя панель: логотип и тема в первой строке, меню одной строкой с прокруткой под ними */
+  .topbar-inner { gap: .4rem 1rem; padding: .5rem .9rem; justify-content: space-between; }
+  .nav { order: 3; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+         margin: 0 -.9rem; padding: 0 .9rem .1rem; }
+  .nav::-webkit-scrollbar { display: none; }
+  .nav a { white-space: nowrap; padding: .35rem .8rem; }
+  .theme-toggle { width: 34px; height: 34px; }
+  .container { padding: 1.1rem .8rem 3rem; }
+  .card { padding: 1rem; }
+  .table-card { padding: .2rem 0; }
+  table.data th, table.data td { padding: .55rem .7rem; }
+
+  /* Список прогонов: каждая строка таблицы становится карточкой */
+  table.data.runs, table.data.runs tbody { display: block; }
+  table.data.runs thead { display: none; }
+  table.data.runs tr { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem;
+                       padding: .75rem 1rem; border-bottom: 1px solid var(--line); cursor: pointer; }
+  table.data.runs tr:last-child { border-bottom: 0; }
+  table.data.runs td { padding: 0; border: 0; background: none !important; }
+  table.data.runs td.c-check:empty { display: none; }
+  table.data.runs td.c-time { margin-left: auto; font-size: .82rem; }
+  table.data.runs td.c-ticker { order: 1; flex-basis: 100%; white-space: normal; font-weight: 650; }
+  table.data.runs td.c-dates { order: 1; flex-basis: 100%; font-size: .87rem; color: var(--muted); }
+  table.data.runs td.empty { display: none; }
+  table.data.runs .dash { display: none; }
+  table.data.runs td.c-strategies { order: 2; flex-basis: 100%; }
+  table.data.runs tbody tr:hover { background: var(--surface-2); }
+}

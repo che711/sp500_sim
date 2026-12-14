@@ -15,7 +15,7 @@
 {% else %}
 <form method="get" action="/compare">
   <div class="card table-card">
-    <table class="data">
+    <table class="data runs">
       <thead>
         <tr><th></th><th>№</th><th>Статус</th><th>Тикер</th><th>Данные</th><th>Стратегии</th>
             <th>Время (UTC)</th></tr>
@@ -23,14 +23,14 @@
       <tbody>
         {% for r in runs %}
         <tr data-href="/runs/{{ r.id }}">
-          <td>{% if r.status == "done" %}<input type="checkbox" name="ids" value="{{ r.id }}"
+          <td class="c-check">{% if r.status == "done" %}<input type="checkbox" name="ids" value="{{ r.id }}"
                                                aria-label="Сравнить прогон {{ r.id }}">{% endif %}</td>
-          <td><a href="/runs/{{ r.id }}"><strong>№{{ r.id }}</strong></a></td>
-          <td><span class="badge {{ r.status }}">{{ STATUS_WORDS.get(r.status, r.status) }}</span></td>
-          <td>{{ r.ticker }}</td>
-          <td>{% if r.data_start %}{{ r.data_start }} — {{ r.data_end }}{% else %}<span class="muted">—</span>{% endif %}</td>
-          <td class="wrap">{{ r.strategies or "—" }}{% if r.error %}<div class="error">{{ r.error }}</div>{% endif %}</td>
-          <td class="muted">{{ r.created_at[:16] | replace("T", " ") }}</td>
+          <td class="c-id"><a href="/runs/{{ r.id }}"><strong>№{{ r.id }}</strong></a></td>
+          <td class="c-status"><span class="badge {{ r.status }}">{{ STATUS_WORDS.get(r.status, r.status) }}</span></td>
+          <td class="c-ticker">{{ r.ticker }}</td>
+          <td class="c-dates{{ " empty" if not r.data_start }}">{% if r.data_start %}{{ r.data_start }} — {{ r.data_end }}{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td class="wrap c-strategies{{ " empty" if not (r.strategies or r.error) }}">{% if r.strategies %}{{ r.strategies }}{% else %}<span class="muted dash">—</span>{% endif %}{% if r.error %}<div class="error">{{ r.error }}</div>{% endif %}</td>
+          <td class="muted c-time">{{ r.created_at[:16] | replace("T", " ") }}</td>
         </tr>
         {% endfor %}
       </tbody>

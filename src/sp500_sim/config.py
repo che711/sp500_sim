@@ -11,7 +11,7 @@ from typing import Any
 
 from .colors import is_hex
 from .errors import SimError
-from .strategies import REGISTRY
+from .strategies import REGISTRY, default_name
 
 TICKER_RE = re.compile(r"[A-Za-z0-9.^=_-]{1,20}")
 
@@ -269,7 +269,7 @@ def _strategies(
         if not isinstance(type_, str) or type_ not in REGISTRY:
             fail(f"неизвестный type {type_!r}. Доступны: {', '.join(sorted(REGISTRY))}")
             continue
-        name = params.pop("name", type_)
+        name = params.pop("name", None) or default_name(type_, params)
         if not isinstance(name, str) or not name.strip():
             fail("name должно быть непустой строкой")
             continue

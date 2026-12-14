@@ -17,7 +17,7 @@ from typing import Any
 
 from ..config import MAX_PORTFOLIO_ASSETS, TBILL, Config, collect_config, parse_config
 from ..report import PALETTES
-from ..strategies import REGISTRY
+from ..strategies import REGISTRY, default_name, defaults, title
 
 MAX_STRATEGIES = 6
 MAX_PARAMS_LENGTH = 200
@@ -392,19 +392,18 @@ def config_from_stored(stored: dict[str, Any]) -> Config:
 
 
 def strategy_catalog() -> list[dict[str, str]]:
-    """Список доступных стратегий для формы: имя, описание, параметры с значениями по умолчанию."""
+    """Список доступных стратегий для формы: тип, название для людей, описание, имя по умолчанию
+    и параметры со значениями по умолчанию."""
     catalog = []
-    for type_, cls in sorted(REGISTRY.items()):
-        doc = (inspect.getdoc(cls) or "").splitlines()
-        params = [
-            f"{p.name}={json.dumps(p.default)}"
-            for p in inspect.signature(cls.__init__).parameters.values()
-            if p.name != "self" and p.default is not inspect.Parameter.empty
-        ]
+    for type_ in sorted(REGISTRY, key=title):
+        doc = (inspect.getdoc(REGISTRY[type_]) or "").splitlines()
+        params = [f"{k}={json.dumps(v)}" for k, v in defaults(type_).items()]
         catalog.append(
             {
                 "type": type_,
+                "title": title(type_),
                 "doc": doc[0] if doc else "",
+                "name": default_name(type_),
                 "params": ", ".join(params) or "без параметров",
             }
         )
