@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -23,7 +24,7 @@ from .data import (
     rates_on,
 )
 from .engine import RunResult, cash_returns, run_holdings, run_portfolio
-from .market import Market
+from .market import REFERENCES, Market
 from .storage import RunMeta
 from .strategies import REGISTRY
 
@@ -31,6 +32,8 @@ log = logging.getLogger(__name__)
 
 
 PACKAGE_DIR = Path(__file__).resolve().parent
+# Индексы, которые показываются в каждом прогоне рядом с эталоном рынка
+REFERENCE_TICKERS: tuple[str, ...] = tuple(REFERENCES)
 
 
 def git_commit(repo_dir: str | Path = PACKAGE_DIR) -> str | None:
@@ -81,27 +84,50 @@ def _cash_rates(
     return None, None
 
 
-def _benchmark(
-    config: Config, frames: dict[str, pd.DataFrame], index: pd.DatetimeIndex, refresh: bool
+def _outside(
+    config: Config, ticker: str, index: pd.DatetimeIndex, refresh: bool
 ) -> PriceData | None:
-    """Бумага из [data] как эталон рынка, если её не торгует ни одна стратегия.
+    """Цены бумаги, которую не торгует ни одна стратегия (эталон рынка, Nasdaq-100).
 
     Её дни подгоняются к дням прогона (пропуск - последняя известная цена), чтобы она не
-    сжимала период стратегий. Если цен нет или они начинаются позже прогона, эталона нет:
+    сжимала период стратегий. Если цен нет или они начинаются позже прогона, её не будет:
     прогон из-за этого не останавливается."""
-    bench = config.data.ticker
-    if bench in frames:
-        return None
     try:
-        loaded = load_prices(config.data, refresh=refresh)
+        loaded = load_prices(replace(config.data, ticker=ticker), refresh=refresh)
     except (DataError, OSError) as exc:
-        log.warning("Эталон %s не загружен, раздел «Рынок» будет без него: %s", bench, exc)
+        log.warning("%s не загружен, раздел «Рынок» будет без него: %s", ticker, exc)
         return None
     df = loaded.df.reindex(index.union(loaded.df.index)).ffill().reindex(index)
     if df["Close"].isna().any():
-        log.warning("У %s нет цен с начала периода %s, эталона не будет", bench, index[0].date())
+        log.warning("У %s нет цен с начала периода %s, его не будет", ticker, index[0].date())
         return None
     return PriceData(df=df, fetched_at=loaded.fetched_at, source=loaded.source)
+
+
+def _benchmark(
+    config: Config, frames: dict[str, pd.DataFrame], index: pd.DatetimeIndex, refresh: bool
+) -> PriceData | None:
+    """Бумага из [data] как эталон рынка, если её не торгует ни одна стратегия."""
+    bench = config.data.ticker
+    return None if bench in frames else _outside(config, bench, index, refresh)
+
+
+def _references(
+    config: Config, frames: dict[str, pd.DataFrame], index: pd.DatetimeIndex, refresh: bool
+) -> dict[str, pd.Series]:
+    """Цены закрытия индексов для сравнения (Nasdaq-100) по дням прогона.
+
+    Они только показываются в разделе «Рынок» и на графиках: на результаты стратегий не
+    влияют, поэтому в отпечаток данных не входят."""
+    out = {}
+    for ticker in REFERENCE_TICKERS:
+        if ticker == config.data.ticker:
+            continue  # эталон уже есть
+        if ticker in frames:
+            out[ticker] = frames[ticker]["Close"].rename(ticker)
+        elif (loaded := _outside(config, ticker, index, refresh)) is not None:
+            out[ticker] = loaded.df["Close"].rename(ticker)
+    return out
 
 
 def execute(config: Config, refresh: bool = False) -> tuple[RunMeta, list[RunResult], Market]:
@@ -128,8 +154,10 @@ def execute(config: Config, refresh: bool = False) -> tuple[RunMeta, list[RunRes
     market: Market = {t: df["Close"].rename(t) for t, df in frames.items()}
     if extra is not None:
         market[bench] = extra.df["Close"].rename(bench)
-    if bench in market:  # эталон первым
-        market = {bench: market[bench], **{t: c for t, c in market.items() if t != bench}}
+    references = _references(config, frames, index, refresh)
+    # Порядок: эталон, индексы для сравнения, остальные бумаги прогона
+    first = {t: market[t] for t in [bench] if t in market} | references
+    market = first | {t: c for t, c in market.items() if t not in first}
     # Бета и альфа считаются к бумаге из [data]
     benchmark = market[bench].pct_change() if bench in market else None
     broker = Broker(

@@ -296,6 +296,8 @@ details > .scroll { margin-bottom: .9rem; }
 .tile-5 { background: linear-gradient(135deg, #e06a6a 0%, #f0956a 100%); }
 /* Плитка рынка нейтральная: это не стратегия, а эталон для сравнения */
 .tile-market { background: linear-gradient(135deg, #4f4b78 0%, #7d79a6 100%); }
+/* Индекс для сравнения (Nasdaq-100): тоже не стратегия, но отличается от эталона */
+.tile-reference { background: linear-gradient(135deg, #136f6a 0%, #3fa39b 100%); }
 .kpi-name { font-size: .78rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
             opacity: .95; }
 .kpi-value { display: flex; align-items: baseline; gap: .3rem; margin: .5rem 0 .2rem; }
