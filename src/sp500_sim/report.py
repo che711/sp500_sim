@@ -7,7 +7,7 @@ from __future__ import annotations
 import html
 import io
 import json
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -17,7 +17,7 @@ from matplotlib.ticker import FuncFormatter, LogLocator, MaxNLocator, NullFormat
 from .colors import lighten, luminance
 from .config import REBALANCE_MODES, TBILL
 from .engine import RunResult
-from .market import Market, as_equity, ticker_stats
+from .market import REFERENCES, Market, as_equity, ticker_stats
 from .metrics import LABELS, METRIC_GROUPS, fmt_money, fmt_pct, format_metrics, yearly_returns
 from .theme import CHARTS_JS, CSS, FAVICON, HEAD_JS, TOGGLE_JS
 
@@ -43,8 +43,51 @@ HIGHER_IS_BETTER = (
     "alpha",
 )
 
-# Линия рынка на графиках: серый пунктир, одинаковый в любом отчёте
+# Линии рынка на графиках - пунктир. Эталон серый, одинаковый в любом отчёте, индексы для
+# сравнения (Nasdaq-100) - бирюзовые
 MARKET_COLORS = {"light": "#3f3c5c", "dark": "#e4e1fa"}
+REFERENCE_COLORS = {"light": "#13827a", "dark": "#4fd8c8"}
+
+
+class MarketLine(NamedTuple):
+    """Бумага рынка, которая показывается рядом со стратегиями: плитка, пунктир, столбец."""
+
+    ticker: str
+    close: pd.Series  # цены закрытия по дням прогона
+    label: str  # подпись линии на графике и столбца по годам
+    title: str  # заголовок плитки
+    colors: dict[str, str]  # цвет пунктира в светлой и тёмной теме
+    tile: str  # css-класс плитки
+
+
+def _market_lines(market: Market, bench: str) -> list[MarketLine]:
+    """Сначала эталон из раздела [data], потом индексы для сравнения, если их цены есть."""
+    lines = []
+    if bench in market:
+        lines.append(
+            MarketLine(
+                bench,
+                market[bench],
+                f"{bench} (рынок)",
+                f"{bench} · рынок",
+                MARKET_COLORS,
+                "tile-market",
+            )
+        )
+    for ticker, name in REFERENCES.items():
+        if ticker != bench and ticker in market:
+            lines.append(
+                MarketLine(
+                    ticker,
+                    market[ticker],
+                    f"{ticker} ({name})",
+                    f"{ticker} · {name}",
+                    REFERENCE_COLORS,
+                    "tile-reference",
+                )
+            )
+    return lines
+
 
 # Ячейка: текст, (текст, css-класс) или (текст, css-класс, стиль)
 Cell = str | tuple[str, str] | tuple[str, str, str]
@@ -95,9 +138,10 @@ def _chart(
     theme: str,
     colors: list[str | None],
     cost: float | None = None,
-    market: tuple[str, pd.Series] | None = None,
+    markets: list[tuple[str, pd.Series, dict[str, str]]] | None = None,
 ) -> Figure:
-    """market - (подпись, стоимость вложения в эталон рынка): серый пунктир поверх линий."""
+    """markets - (подпись, стоимость вложения в бумагу рынка, цвета): пунктир поверх линий."""
+    markets = markets or []
     palette, axis = PALETTES[theme], AXIS[theme]
     fig = Figure(figsize=(10, 3.9), layout="constrained")
     fig.patch.set_alpha(0)
@@ -124,15 +168,14 @@ def _chart(
             ax.plot(x[keep], y[keep], label=r.name, color=color, lw=1.4)
             ax.fill_between(x[keep], y[keep], 0, color=color, alpha=0.1, linewidth=0)
 
-    if market is not None:
-        label, curve = market
+    for label, curve, line_colors in markets:
         x = curve.index.to_numpy()
         if kind == "equity":
             y = (curve / curve.iloc[0]).to_numpy()
         else:
             y = ((curve / curve.cummax() - 1) * 100).to_numpy()
         keep = _thin(y)
-        ax.plot(x[keep], y[keep], label=label, color=MARKET_COLORS[theme], lw=1.4, ls=(0, (4, 3)))
+        ax.plot(x[keep], y[keep], label=label, color=line_colors[theme], lw=1.4, ls=(0, (4, 3)))
 
     if kind == "equity" and cost is not None:
         # Пунктир: сколько вы вложили. Разрыв с линией портфеля справа - ваша прибыль или убыток
@@ -142,8 +185,8 @@ def _chart(
     if kind == "equity":
         ax.set_yscale("log")
         values = np.concatenate([(r.equity / r.start_cash).to_numpy() for r in results])
-        if market is not None:
-            values = np.append(values, (market[1] / market[1].iloc[0]).to_numpy())
+        for _, curve, _ in markets:
+            values = np.append(values, (curve / curve.iloc[0]).to_numpy())
         if cost is not None:
             values = np.append(values, cost)
         if values.max() / values.min() >= 4:
@@ -157,9 +200,7 @@ def _chart(
         ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.0f}%"))
     fig.legend(
         loc="outside upper left",  # над графиком, чтобы не закрывать линии
-        ncol=len(results)
-        + (1 if kind == "equity" and cost is not None else 0)
-        + (1 if market is not None else 0),
+        ncol=len(results) + (1 if kind == "equity" and cost is not None else 0) + len(markets),
         frameon=False,
         fontsize=10,
         labelcolor=axis["text"],
@@ -172,12 +213,12 @@ def _chart_html(
     kind: str,
     colors: list[str | None],
     cost: float | None = None,
-    market: tuple[str, pd.Series] | None = None,
+    markets: list[tuple[str, pd.Series, dict[str, str]]] | None = None,
 ) -> str:
     """Контейнер графика. Скрипт charts.js рисует в нём интерактивный график, а если он не
     сработал, остаются готовые картинки (для светлой и тёмной темы)."""
-    light = _svg(_chart(results, kind, "light", colors, cost, market))
-    dark = _svg(_chart(results, kind, "dark", colors, cost, market))
+    light = _svg(_chart(results, kind, "light", colors, cost, markets))
+    dark = _svg(_chart(results, kind, "dark", colors, cost, markets))
     return (
         f'<div class="chart" data-chart="{kind}"><div class="chart-live"></div>'
         f'<div class="chart-fallback"><div class="chart-light">{light}</div>'
@@ -189,10 +230,10 @@ def _chart_data(
     results: list[RunResult],
     colors: list[str | None],
     summary: dict[str, float] | None,
-    market: tuple[str, pd.Series] | None = None,
+    markets: list[tuple[str, pd.Series, dict[str, str]]] | None = None,
 ) -> str:
     """Данные для интерактивных графиков: даты числами (дни от 1970 года) и стоимость по линиям.
-    Просадку и доходность скрипт считает сам. Линия рынка идёт последней с пометкой market."""
+    Просадку и доходность скрипт считает сам. Линии рынка идут последними с пометкой market."""
     epoch = pd.Timestamp("1970-01-01")
     dates = [int(d) for d in (results[0].equity.index - epoch).days]
     series = []
@@ -208,13 +249,12 @@ def _chart_data(
                 "cost": round(summary["invested"], 2) if i == 0 and summary else None,
             }
         )
-    if market is not None:
-        label, curve = market
+    for label, curve, line_colors in markets or []:
         series.append(
             {
                 "name": label,
-                "light": MARKET_COLORS["light"],
-                "dark": MARKET_COLORS["dark"],
+                "light": line_colors["light"],
+                "dark": line_colors["dark"],
                 "values": [round(float(v), 2) for v in curve.to_numpy()],
                 "cost": None,
                 "market": True,
@@ -364,9 +404,9 @@ def _tile_attrs(index: int, color: str | None) -> str:
     return f'class="{css}" style="background:{gradient}"'
 
 
-def _market_tile(ticker: str, close: pd.Series) -> str:
-    """Серая плитка эталона рынка: как вела себя сама бумага, без стратегии и комиссий."""
-    stats = ticker_stats(close)
+def _market_tile(line: MarketLine) -> str:
+    """Плитка бумаги рынка: как вела себя сама бумага, без стратегии и комиссий."""
+    stats = ticker_stats(line.close)
     gain = stats["total_return"] >= 0
     rows = (
         f"<div><small>Цена</small><b>{fmt_money(stats['first'])} → {fmt_money(stats['last'])}</b>"
@@ -376,8 +416,8 @@ def _market_tile(ticker: str, close: pd.Series) -> str:
         f"<div><small>Волатильность</small><b>{fmt_pct(stats['volatility'])}</b></div>"
     )
     return (
-        f'<div class="kpi tile-market">{_sparkline(close)}'
-        f'<div class="kpi-name">{_esc(ticker)} · рынок</div>'
+        f'<div class="kpi {line.tile}">{_sparkline(line.close)}'
+        f'<div class="kpi-name">{_esc(line.title)}</div>'
         '<div class="kpi-sub">без стратегии и комиссий</div>'
         f'<div class="kpi-value"><span class="kpi-num">{stats["total_return"] * 100:+.1f}</span>'
         '<span class="kpi-unit">%</span></div>'
@@ -391,7 +431,7 @@ def _kpis(
     colors: list[str | None],
     notes: list[str],
     summary: dict[str, float] | None,
-    bench: tuple[str, pd.Series] | None = None,
+    markets: list[MarketLine] | None = None,
 ) -> str:
     """Цветные плитки: по одной на линию. Главная цифра у стратегии - доходность за период,
     а у «Моего портфеля» - прибыль или убыток относительно вложенных денег."""
@@ -425,8 +465,7 @@ def _kpis(
             f'<div class="kpi-pill">{pill}</div>'
             f'<div class="kpi-rows">{rows}</div></div>'
         )
-    if bench is not None:
-        cards.append(_market_tile(*bench))
+    cards += [_market_tile(line) for line in markets or []]
     return f'<div class="kpis">{"".join(cards)}</div>'
 
 
@@ -476,15 +515,14 @@ def _metrics_note(config: dict[str, Any]) -> str:
     return f'<p class="note-bg">{_esc(text)}</p>'
 
 
-def _yearly_table(results: list[RunResult], bench: tuple[str, pd.Series] | None = None) -> str:
-    """Тепловая карта доходности по годам. Последний столбец - сам рынок (эталон), чтобы по
-    каждому году было видно, обогнала ли его стратегия."""
+def _yearly_table(results: list[RunResult], markets: list[MarketLine] | None = None) -> str:
+    """Тепловая карта доходности по годам. Последние столбцы - сам рынок (эталон и Nasdaq-100),
+    чтобы по каждому году было видно, обогнала ли его стратегия."""
     columns = {r.name: yearly_returns(r.equity, r.start_cash) for r in results}
     names = [r.name for r in results]
-    if bench is not None:
-        label = f"{bench[0]} (рынок)"
-        columns[label] = yearly_returns(bench[1], float(bench[1].iloc[0]))
-        names.append(label)
+    for line in markets or []:
+        columns[line.label] = yearly_returns(line.close, float(line.close.iloc[0]))
+        names.append(line.label)
     yearly = pd.DataFrame(columns)[names]
     rows: list[list[Cell]] = []
     for year, row in yearly.iterrows():
@@ -537,7 +575,13 @@ def _market_section(market: Market, bench: str | None) -> str:
         5: ("Самое глубокое падение", "g-risk"),
         9: ("Годы", "g-market"),
     }
-    header = ["Показатель"] + [f"{t} · эталон" if t == bench else t for t in market]
+
+    def head(ticker: str) -> str:
+        if ticker == bench:
+            return f"{ticker} · эталон"
+        return f"{ticker} · {REFERENCES[ticker]}" if ticker in REFERENCES else ticker
+
+    header = ["Показатель"] + [head(t) for t in market]
     note = (
         "Как вели себя сами бумаги за период прогона: купить в первый день и держать, без "
         "комиссий. Цены фондов (SPY и др.) учитывают дивиденды, у индекса ^GSPC их нет. "
@@ -545,6 +589,12 @@ def _market_section(market: Market, bench: str | None) -> str:
     )
     if bench:
         note += f" Эталон {bench}: к нему считаются бета и альфа, он же пунктиром на графиках."
+    shown = [f"{t} ({name})" for t, name in REFERENCES.items() if t in market and t != bench]
+    if shown:
+        note += (
+            f" {', '.join(shown)} — для сравнения: тоже пунктиром на графиках, на расчёты не "
+            "влияет."
+        )
     return (
         "<h2>Рынок</h2>"
         + _table(header, rows, groups=groups)
@@ -712,12 +762,10 @@ def build_body(
     summary = _mine_summary(config, results)
     market = market or {}
     ticker = config["data"]["ticker"]
-    bench_close = market.get(ticker)
-    bench = (ticker, bench_close) if bench_close is not None else None
-    # Линия рынка на графиках: сколько стоили бы стартовые деньги, вложенные в эталон
-    line = None
-    if bench is not None:
-        line = (f"{ticker} (рынок)", as_equity(bench[1], float(config["run"]["cash"])))
+    markets = _market_lines(market, ticker)
+    # Линии рынка на графиках: сколько стоили бы стартовые деньги, вложенные в эти бумаги
+    cash = float(config["run"]["cash"])
+    lines = [(m.label, as_equity(m.close, cash), m.colors) for m in markets]
     trades = ""
     for i, r in enumerate(results):
         if i == 0 and summary:  # у «Моего портфеля» сделок нет: количество акций неизменно
@@ -735,7 +783,7 @@ def build_body(
     cost = summary["invested"] / results[0].start_cash if summary else None
     positions = _positions_table(config, meta, summary)
     sections = [
-        ("sec-overview", "Обзор", _kpis(results, colors, notes, summary, bench)),
+        ("sec-overview", "Обзор", _kpis(results, colors, notes, summary, markets)),
         (
             "sec-totals",
             "Итоги",
@@ -745,22 +793,23 @@ def build_body(
     if positions:
         sections.append(("sec-positions", "Позиции", positions))
     if market:
-        sections.append(("sec-market", "Рынок", _market_section(market, bench and ticker)))
+        bench = ticker if ticker in market else None
+        sections.append(("sec-market", "Рынок", _market_section(market, bench)))
     sections += [
         (
             "sec-equity",
             "Капитал",
-            f"<h2>Капитал</h2>\n{_chart_html(results, 'equity', colors, cost, line)}",
+            f"<h2>Капитал</h2>\n{_chart_html(results, 'equity', colors, cost, lines)}",
         ),
         (
             "sec-drawdown",
             "Просадка",
-            f"<h2>Просадка</h2>\n{_chart_html(results, 'drawdown', colors, None, line)}",
+            f"<h2>Просадка</h2>\n{_chart_html(results, 'drawdown', colors, None, lines)}",
         ),
         (
             "sec-years",
             "По годам",
-            f"<h2>Доходность по годам</h2>\n{_yearly_table(results, bench)}",
+            f"<h2>Доходность по годам</h2>\n{_yearly_table(results, markets)}",
         ),
         ("sec-trades", "Сделки", f"<h2>Сделки</h2>\n{trades}"),
         ("sec-params", "Параметры", f"<h2>Параметры прогона</h2>\n{_params_table(meta, config)}"),
@@ -770,7 +819,7 @@ def build_body(
     return (
         '<div class="report">'
         f'<nav class="section-nav" aria-label="Разделы отчёта">{nav}</nav>\n'
-        f"{blocks}\n{_chart_data(results, colors, summary, line)}</div>"
+        f"{blocks}\n{_chart_data(results, colors, summary, lines)}</div>"
     )
 
 

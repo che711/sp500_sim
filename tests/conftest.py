@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from sp500_sim import runner
 from sp500_sim.config import DataConfig, load_config
 from sp500_sim.data import cache_file
 
@@ -34,6 +35,13 @@ name = "Тренд SMA-50"
 type = "sma_trend"
 n = 50
 """
+
+
+@pytest.fixture(autouse=True)
+def no_references(monkeypatch):
+    """Индексы для сравнения (Nasdaq-100) в тестах не грузятся: иначе прогон пошёл бы в
+    интернет за их ценами. Тесты, которым они нужны, включают их сами."""
+    monkeypatch.setattr(runner, "REFERENCE_TICKERS", ())
 
 
 @pytest.fixture

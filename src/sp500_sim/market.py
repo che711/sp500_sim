@@ -15,6 +15,21 @@ from .metrics import compute_metrics, yearly_returns
 # раздела [data] (эталон рынка), если она есть.
 Market = dict[str, pd.Series]
 
+# Индексы для сравнения: они есть в каждом прогоне, даже если их не торгует ни одна стратегия.
+# QQQ - фонд на Nasdaq-100 (как SPY на S&P 500, цены с дивидендами).
+REFERENCES = {"QQQ": "Nasdaq-100"}
+
+# Какой индекс повторяет бумага: для подписей в отчёте
+INDEX_NAMES = {
+    "SPY": "S&P 500",
+    "VOO": "S&P 500",
+    "IVV": "S&P 500",
+    "^GSPC": "S&P 500",
+    "QQQ": "Nasdaq-100",
+    "QQQM": "Nasdaq-100",
+    "^NDX": "Nasdaq-100",
+}
+
 
 def as_equity(close: pd.Series, start_cash: float) -> pd.Series:
     """Сколько стоили бы start_cash, вложенные в бумагу в первый день, без комиссий."""

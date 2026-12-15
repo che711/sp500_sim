@@ -3,6 +3,7 @@ import re
 from contextlib import closing
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -158,3 +159,78 @@ def test_old_run_without_prices_has_no_market(portfolio_project):
     assert "sec-market" not in body
     assert "tile-market" not in body
     assert "(рынок)" not in body
+
+
+# ----------------------------------------------------------------- Nasdaq-100
+
+
+@pytest.fixture
+def with_nasdaq(portfolio_project, prices, monkeypatch):
+    """Включает индекс для сравнения QQQ и кладёт в кэш его цены (растёт быстрее TEST)."""
+    from sp500_sim import runner
+    from sp500_sim.config import DataConfig
+
+    monkeypatch.setattr(runner, "REFERENCE_TICKERS", ("QQQ",))
+    frame = prices.copy()
+    frame[["Open", "High", "Low", "Close"]] *= np.linspace(1, 1.5, len(frame))[:, None]
+    cache = data.cache_file(DataConfig(ticker="QQQ", start="2020-01-01", end="2022-01-01"))
+    frame.to_csv(cache, index_label="Date")
+    return frame
+
+
+def test_nasdaq_goes_right_after_benchmark_and_is_saved(with_nasdaq):
+    outcome = service.run_and_save(load_config("config.toml"), DB)
+    assert list(outcome.market) == ["TEST", "QQQ", "AAA", "BBB"]
+    assert outcome.market["QQQ"].index.equals(outcome.results[0].equity.index)
+    assert "QQQ" not in outcome.meta.ticker  # стратегии его не торгуют
+    with closing(storage.connect(DB)) as conn:
+        assert list(storage.load_run(conn, outcome.run_id).market) == list(outcome.market)
+
+
+def test_nasdaq_does_not_change_results(with_nasdaq, monkeypatch):
+    from sp500_sim import runner
+
+    with_qqq = service.run_and_save(load_config("config.toml"), DB)
+    monkeypatch.setattr(runner, "REFERENCE_TICKERS", ())
+    without = service.run_and_save(load_config("config.toml"), DB)
+    assert with_qqq.meta.data_hash == without.meta.data_hash
+    for a, b in zip(with_qqq.results, without.results, strict=True):
+        assert a.metrics == b.metrics
+
+
+def test_report_shows_nasdaq_everywhere(with_nasdaq):
+    body = stored_body(service.run_and_save(load_config("config.toml"), DB))
+    section = body[body.index('<section id="sec-market">') :]
+    section = section[: section.index("</section>")]
+    assert '<th class="num">QQQ · Nasdaq-100</th>' in section
+    assert "QQQ (Nasdaq-100) — для сравнения" in section
+    names = [s["name"] for s in chart_data(body)["series"]]
+    assert names[-2:] == ["TEST (рынок)", "QQQ (Nasdaq-100)"]
+    qqq = chart_data(body)["series"][-1]
+    assert qqq["market"] is True and qqq["values"][0] == 10_000
+    years = body[body.index('<section id="sec-years">') :]
+    assert '<th class="num">QQQ (Nasdaq-100)</th>' in years[: years.index("</section>")]
+    assert body.count('<div class="kpi tile-reference">') == 1
+    assert "QQQ · Nasdaq-100" in body
+    assert body.count('<div class="kpi tile-market">') == 1  # эталон на месте
+
+
+def test_missing_nasdaq_does_not_stop_the_run(portfolio_project, monkeypatch):
+    from sp500_sim import runner
+
+    def offline(cfg):
+        raise DataError(f"Для {cfg.ticker} нет данных за этот период")
+
+    monkeypatch.setattr(runner, "REFERENCE_TICKERS", ("QQQ",))
+    monkeypatch.setattr(data, "_download", offline)
+    outcome = service.run_and_save(load_config("config.toml"), DB)
+    assert list(outcome.market) == ["TEST", "AAA", "BBB"]
+    assert "Nasdaq-100" not in stored_body(outcome)
+
+
+def test_nasdaq_as_benchmark_is_shown_once(with_nasdaq):
+    edit_config('ticker = "TEST"', 'ticker = "QQQ"')
+    body = stored_body(service.run_and_save(load_config("config.toml"), DB))
+    assert "QQQ · эталон" in body
+    assert "tile-reference" not in body  # QQQ уже эталон, второй плитки нет
+    assert [s["name"] for s in chart_data(body)["series"] if s.get("market")] == ["QQQ (рынок)"]
