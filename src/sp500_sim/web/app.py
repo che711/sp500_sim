@@ -214,7 +214,7 @@ def create_app(
             meta, config = storage.load_meta(conn, run_id)
             if meta["status"] == "done":
                 run = storage.load_run(conn, run_id)
-                body = build_body(run.results, run.meta, run.config)
+                body = build_body(run.results, run.meta, run.config, run.market)
         context = {"run_id": run_id, "meta": meta, "config": config, "body": body, "active": "runs"}
         return templates.TemplateResponse(request, "run.html", context)
 
@@ -222,7 +222,7 @@ def create_app(
     def report_page(run_id: int) -> Response:
         with db() as conn:
             run = storage.load_run(conn, run_id)
-        return HTMLResponse(build_html(run.results, run.meta, run.config, run.run_id))
+        return HTMLResponse(build_html(run.results, run.meta, run.config, run.run_id, run.market))
 
     @app.get("/compare", response_class=HTMLResponse)
     def compare_page(

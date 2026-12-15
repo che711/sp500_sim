@@ -17,6 +17,7 @@ from matplotlib.ticker import FuncFormatter, LogLocator, MaxNLocator, NullFormat
 from .colors import lighten, luminance
 from .config import REBALANCE_MODES, TBILL
 from .engine import RunResult
+from .market import Market, as_equity, ticker_stats
 from .metrics import LABELS, METRIC_GROUPS, fmt_money, fmt_pct, format_metrics, yearly_returns
 from .theme import CHARTS_JS, CSS, FAVICON, HEAD_JS, TOGGLE_JS
 
@@ -41,6 +42,9 @@ HIGHER_IS_BETTER = (
     "calmar",
     "alpha",
 )
+
+# Линия рынка на графиках: серый пунктир, одинаковый в любом отчёте
+MARKET_COLORS = {"light": "#3f3c5c", "dark": "#e4e1fa"}
 
 # Ячейка: текст, (текст, css-класс) или (текст, css-класс, стиль)
 Cell = str | tuple[str, str] | tuple[str, str, str]
@@ -91,7 +95,9 @@ def _chart(
     theme: str,
     colors: list[str | None],
     cost: float | None = None,
+    market: tuple[str, pd.Series] | None = None,
 ) -> Figure:
+    """market - (подпись, стоимость вложения в эталон рынка): серый пунктир поверх линий."""
     palette, axis = PALETTES[theme], AXIS[theme]
     fig = Figure(figsize=(10, 3.9), layout="constrained")
     fig.patch.set_alpha(0)
@@ -118,6 +124,16 @@ def _chart(
             ax.plot(x[keep], y[keep], label=r.name, color=color, lw=1.4)
             ax.fill_between(x[keep], y[keep], 0, color=color, alpha=0.1, linewidth=0)
 
+    if market is not None:
+        label, curve = market
+        x = curve.index.to_numpy()
+        if kind == "equity":
+            y = (curve / curve.iloc[0]).to_numpy()
+        else:
+            y = ((curve / curve.cummax() - 1) * 100).to_numpy()
+        keep = _thin(y)
+        ax.plot(x[keep], y[keep], label=label, color=MARKET_COLORS[theme], lw=1.4, ls=(0, (4, 3)))
+
     if kind == "equity" and cost is not None:
         # Пунктир: сколько вы вложили. Разрыв с линией портфеля справа - ваша прибыль или убыток
         line = _line_color(colors[0], theme, palette[0])
@@ -126,6 +142,8 @@ def _chart(
     if kind == "equity":
         ax.set_yscale("log")
         values = np.concatenate([(r.equity / r.start_cash).to_numpy() for r in results])
+        if market is not None:
+            values = np.append(values, (market[1] / market[1].iloc[0]).to_numpy())
         if cost is not None:
             values = np.append(values, cost)
         if values.max() / values.min() >= 4:
@@ -139,7 +157,9 @@ def _chart(
         ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.0f}%"))
     fig.legend(
         loc="outside upper left",  # над графиком, чтобы не закрывать линии
-        ncol=len(results) + (1 if kind == "equity" and cost is not None else 0),
+        ncol=len(results)
+        + (1 if kind == "equity" and cost is not None else 0)
+        + (1 if market is not None else 0),
         frameon=False,
         fontsize=10,
         labelcolor=axis["text"],
@@ -148,12 +168,16 @@ def _chart(
 
 
 def _chart_html(
-    results: list[RunResult], kind: str, colors: list[str | None], cost: float | None = None
+    results: list[RunResult],
+    kind: str,
+    colors: list[str | None],
+    cost: float | None = None,
+    market: tuple[str, pd.Series] | None = None,
 ) -> str:
     """Контейнер графика. Скрипт charts.js рисует в нём интерактивный график, а если он не
     сработал, остаются готовые картинки (для светлой и тёмной темы)."""
-    light = _svg(_chart(results, kind, "light", colors, cost))
-    dark = _svg(_chart(results, kind, "dark", colors, cost))
+    light = _svg(_chart(results, kind, "light", colors, cost, market))
+    dark = _svg(_chart(results, kind, "dark", colors, cost, market))
     return (
         f'<div class="chart" data-chart="{kind}"><div class="chart-live"></div>'
         f'<div class="chart-fallback"><div class="chart-light">{light}</div>'
@@ -162,10 +186,13 @@ def _chart_html(
 
 
 def _chart_data(
-    results: list[RunResult], colors: list[str | None], summary: dict[str, float] | None
+    results: list[RunResult],
+    colors: list[str | None],
+    summary: dict[str, float] | None,
+    market: tuple[str, pd.Series] | None = None,
 ) -> str:
     """Данные для интерактивных графиков: даты числами (дни от 1970 года) и стоимость по линиям.
-    Просадку и доходность скрипт считает сам."""
+    Просадку и доходность скрипт считает сам. Линия рынка идёт последней с пометкой market."""
     epoch = pd.Timestamp("1970-01-01")
     dates = [int(d) for d in (results[0].equity.index - epoch).days]
     series = []
@@ -179,6 +206,18 @@ def _chart_data(
                 "dark": _line_color(colors[i], "dark", PALETTES["dark"][i % len(PALETTES["dark"])]),
                 "values": [round(float(v), 2) for v in r.equity.to_numpy()],
                 "cost": round(summary["invested"], 2) if i == 0 and summary else None,
+            }
+        )
+    if market is not None:
+        label, curve = market
+        series.append(
+            {
+                "name": label,
+                "light": MARKET_COLORS["light"],
+                "dark": MARKET_COLORS["dark"],
+                "values": [round(float(v), 2) for v in curve.to_numpy()],
+                "cost": None,
+                "market": True,
             }
         )
     payload = json.dumps(
@@ -325,11 +364,34 @@ def _tile_attrs(index: int, color: str | None) -> str:
     return f'class="{css}" style="background:{gradient}"'
 
 
+def _market_tile(ticker: str, close: pd.Series) -> str:
+    """Серая плитка эталона рынка: как вела себя сама бумага, без стратегии и комиссий."""
+    stats = ticker_stats(close)
+    gain = stats["total_return"] >= 0
+    rows = (
+        f"<div><small>Цена</small><b>{fmt_money(stats['first'])} → {fmt_money(stats['last'])}</b>"
+        "</div>"
+        f"<div><small>В год</small><b>{fmt_pct(stats['cagr'])}</b></div>"
+        f"<div><small>Просадка</small><b>{fmt_pct(stats['drawdown']['depth'])}</b></div>"
+        f"<div><small>Волатильность</small><b>{fmt_pct(stats['volatility'])}</b></div>"
+    )
+    return (
+        f'<div class="kpi tile-market">{_sparkline(close)}'
+        f'<div class="kpi-name">{_esc(ticker)} · рынок</div>'
+        '<div class="kpi-sub">без стратегии и комиссий</div>'
+        f'<div class="kpi-value"><span class="kpi-num">{stats["total_return"] * 100:+.1f}</span>'
+        '<span class="kpi-unit">%</span></div>'
+        f'<div class="kpi-pill">{"Рост" if gain else "Падение"}</div>'
+        f'<div class="kpi-rows">{rows}</div></div>'
+    )
+
+
 def _kpis(
     results: list[RunResult],
     colors: list[str | None],
     notes: list[str],
     summary: dict[str, float] | None,
+    bench: tuple[str, pd.Series] | None = None,
 ) -> str:
     """Цветные плитки: по одной на линию. Главная цифра у стратегии - доходность за период,
     а у «Моего портфеля» - прибыль или убыток относительно вложенных денег."""
@@ -363,6 +425,8 @@ def _kpis(
             f'<div class="kpi-pill">{pill}</div>'
             f'<div class="kpi-rows">{rows}</div></div>'
         )
+    if bench is not None:
+        cards.append(_market_tile(*bench))
     return f'<div class="kpis">{"".join(cards)}</div>'
 
 
@@ -405,15 +469,23 @@ def _metrics_note(config: dict[str, Any]) -> str:
     rate = cash_rate_text(config["run"].get("cash_rate"))
     text = (
         f"Доходность денег: {rate}. Sharpe, Sortino и альфа считаются сверх неё. "
-        f"Бета и альфа — относительно {config['data']['ticker']}, если эта бумага есть в "
-        "прогоне. «В рынке» — средняя доля капитала в бумагах, «Оборот в год» — какую часть "
-        "капитала в среднем перекладывали за год."
+        f"Бета и альфа — относительно {config['data']['ticker']} (эталон рынка из раздела "
+        "«Данные»), если его цены удалось загрузить. «В рынке» — средняя доля капитала в "
+        "бумагах, «Оборот в год» — какую часть капитала в среднем перекладывали за год."
     )
     return f'<p class="note-bg">{_esc(text)}</p>'
 
 
-def _yearly_table(results: list[RunResult]) -> str:
-    yearly = pd.DataFrame({r.name: yearly_returns(r.equity, r.start_cash) for r in results})
+def _yearly_table(results: list[RunResult], bench: tuple[str, pd.Series] | None = None) -> str:
+    """Тепловая карта доходности по годам. Последний столбец - сам рынок (эталон), чтобы по
+    каждому году было видно, обогнала ли его стратегия."""
+    columns = {r.name: yearly_returns(r.equity, r.start_cash) for r in results}
+    names = [r.name for r in results]
+    if bench is not None:
+        label = f"{bench[0]} (рынок)"
+        columns[label] = yearly_returns(bench[1], float(bench[1].iloc[0]))
+        names.append(label)
+    yearly = pd.DataFrame(columns)[names]
     rows: list[list[Cell]] = []
     for year, row in yearly.iterrows():
         cells: list[Cell] = [_esc(year)]
@@ -421,7 +493,63 @@ def _yearly_table(results: list[RunResult]) -> str:
             heat = min(abs(value) / HEAT_FULL, 1.0)  # насыщенность цвета: тепловая карта
             cells.append((fmt_pct(value), f"heat {_sign_class(value)}", f"--heat:{heat:.2f}"))
         rows.append(cells)
-    return _table(["Год"] + [r.name for r in results], rows)
+    return _table(["Год"] + names, rows)
+
+
+def _date(day: pd.Timestamp | None) -> str:
+    return f"{day:%Y-%m-%d}" if day is not None else "ещё нет"
+
+
+def _market_section(market: Market, bench: str | None) -> str:
+    """Раздел «Рынок»: как вели себя сами бумаги прогона за период, без стратегий.
+    Как и в «Итогах», строки - показатели, столбцы - бумаги: так влезает любое их число."""
+    stats = {ticker: ticker_stats(close) for ticker, close in market.items()}
+
+    def row(label: str, cell: Any) -> list[Cell]:
+        return [_esc(label), *(cell(s) for s in stats.values())]
+
+    def signed(value: float) -> Cell:
+        return (fmt_pct(value), _sign_class(value))
+
+    def year(pair: tuple[int, float]) -> Cell:
+        return (f"{pair[0]}: {fmt_pct(pair[1])}", _sign_class(pair[1]))
+
+    def fell(s: dict[str, Any]) -> bool:
+        return s["drawdown"]["depth"] < 0
+
+    rows = [
+        row("Цена в начале", lambda s: fmt_money(s["first"])),
+        row("Цена в конце", lambda s: fmt_money(s["last"])),
+        row("Рост за период", lambda s: signed(s["total_return"])),
+        row("В год (CAGR)", lambda s: signed(s["cagr"])),
+        row("Волатильность", lambda s: fmt_pct(s["volatility"])),
+        row(
+            "Макс. просадка", lambda s: (fmt_pct(s["drawdown"]["depth"]), "neg" if fell(s) else "")
+        ),
+        row("Пик перед ней", lambda s: _date(s["drawdown"]["peak"]) if fell(s) else "—"),
+        row("Дно", lambda s: _date(s["drawdown"]["trough"]) if fell(s) else "—"),
+        row("Вернулась к пику", lambda s: _date(s["drawdown"]["recovered"]) if fell(s) else "—"),
+        row("Лучший год", lambda s: year(s["best_year"])),
+        row("Худший год", lambda s: year(s["worst_year"])),
+    ]
+    groups = {
+        0: ("Цена", "g-ret"),
+        5: ("Самое глубокое падение", "g-risk"),
+        9: ("Годы", "g-market"),
+    }
+    header = ["Показатель"] + [f"{t} · эталон" if t == bench else t for t in market]
+    note = (
+        "Как вели себя сами бумаги за период прогона: купить в первый день и держать, без "
+        "комиссий. Цены фондов (SPY и др.) учитывают дивиденды, у индекса ^GSPC их нет. "
+        "Первый и последний год неполные."
+    )
+    if bench:
+        note += f" Эталон {bench}: к нему считаются бета и альфа, он же пунктиром на графиках."
+    return (
+        "<h2>Рынок</h2>"
+        + _table(header, rows, groups=groups)
+        + f'<p class="note-bg">{_esc(note)}</p>'
+    )
 
 
 def _trades_table(r: RunResult) -> str:
@@ -573,9 +701,23 @@ def _params_table(meta: dict[str, Any], config: dict[str, Any]) -> str:
 # ---------------------------------------------------------------- страница
 
 
-def build_body(results: list[RunResult], meta: dict[str, Any], config: dict[str, Any]) -> str:
-    """Содержимое отчёта без оформления страницы: его вставляет и сайт, и отдельный файл."""
+def build_body(
+    results: list[RunResult],
+    meta: dict[str, Any],
+    config: dict[str, Any],
+    market: Market | None = None,
+) -> str:
+    """Содержимое отчёта без оформления страницы: его вставляет и сайт, и отдельный файл.
+    market - цены закрытия бумаг прогона (у старых прогонов их нет, тогда нет и раздела)."""
     summary = _mine_summary(config, results)
+    market = market or {}
+    ticker = config["data"]["ticker"]
+    bench_close = market.get(ticker)
+    bench = (ticker, bench_close) if bench_close is not None else None
+    # Линия рынка на графиках: сколько стоили бы стартовые деньги, вложенные в эталон
+    line = None
+    if bench is not None:
+        line = (f"{ticker} (рынок)", as_equity(bench[1], float(config["run"]["cash"])))
     trades = ""
     for i, r in enumerate(results):
         if i == 0 and summary:  # у «Моего портфеля» сделок нет: количество акций неизменно
@@ -593,7 +735,7 @@ def build_body(results: list[RunResult], meta: dict[str, Any], config: dict[str,
     cost = summary["invested"] / results[0].start_cash if summary else None
     positions = _positions_table(config, meta, summary)
     sections = [
-        ("sec-overview", "Обзор", _kpis(results, colors, notes, summary)),
+        ("sec-overview", "Обзор", _kpis(results, colors, notes, summary, bench)),
         (
             "sec-totals",
             "Итоги",
@@ -602,18 +744,24 @@ def build_body(results: list[RunResult], meta: dict[str, Any], config: dict[str,
     ]
     if positions:
         sections.append(("sec-positions", "Позиции", positions))
+    if market:
+        sections.append(("sec-market", "Рынок", _market_section(market, bench and ticker)))
     sections += [
         (
             "sec-equity",
             "Капитал",
-            f"<h2>Капитал</h2>\n{_chart_html(results, 'equity', colors, cost)}",
+            f"<h2>Капитал</h2>\n{_chart_html(results, 'equity', colors, cost, line)}",
         ),
         (
             "sec-drawdown",
             "Просадка",
-            f"<h2>Просадка</h2>\n{_chart_html(results, 'drawdown', colors)}",
+            f"<h2>Просадка</h2>\n{_chart_html(results, 'drawdown', colors, None, line)}",
         ),
-        ("sec-years", "По годам", f"<h2>Доходность по годам</h2>\n{_yearly_table(results)}"),
+        (
+            "sec-years",
+            "По годам",
+            f"<h2>Доходность по годам</h2>\n{_yearly_table(results, bench)}",
+        ),
         ("sec-trades", "Сделки", f"<h2>Сделки</h2>\n{trades}"),
         ("sec-params", "Параметры", f"<h2>Параметры прогона</h2>\n{_params_table(meta, config)}"),
     ]
@@ -622,7 +770,7 @@ def build_body(results: list[RunResult], meta: dict[str, Any], config: dict[str,
     return (
         '<div class="report">'
         f'<nav class="section-nav" aria-label="Разделы отчёта">{nav}</nav>\n'
-        f"{blocks}\n{_chart_data(results, colors, summary)}</div>"
+        f"{blocks}\n{_chart_data(results, colors, summary, line)}</div>"
     )
 
 
@@ -631,6 +779,7 @@ def build_html(
     meta: dict[str, Any],
     config: dict[str, Any],
     run_id: int | None = None,
+    market: Market | None = None,
 ) -> str:
     """Отдельная страница отчёта: один файл, который открывается без интернета."""
     title = f"Прогон №{run_id}" if run_id is not None else "Прогон (не сохранён)"
@@ -652,7 +801,7 @@ def build_html(
   <h1>{_esc(title)}</h1>
   <p class="sub">{_esc(meta["ticker"])}, {_esc(meta["data_start"])} — {_esc(meta["data_end"])}</p>
 </section>
-{build_body(results, meta, config)}
+{build_body(results, meta, config, market)}
 </div>
 <script>{TOGGLE_JS}</script>
 <script>{CHARTS_JS}</script>

@@ -225,6 +225,15 @@
     button.textContent = "Запускаю…";
     setTimeout(() => { button.disabled = true; }, 0);  // чтобы не отправить форму дважды
   });
+  // Кнопкой «Назад» браузер возвращает страницу из кэша такой, какой она была при уходе:
+  // с выключенной кнопкой «Запускаю…». Тогда кнопка снова становится обычной.
+  window.addEventListener("pageshow", () => {
+    const button = $("submit");
+    button.classList.remove("loading");
+    button.textContent = "Запустить прогон";
+    button.disabled = false;
+    syncSegments();
+  });
   document.querySelectorAll("[data-ticker]").forEach((button) =>
     button.addEventListener("click", () => { $("ticker").value = button.dataset.ticker; syncSegments(); }));
   document.querySelectorAll("[data-start]").forEach((button) =>
